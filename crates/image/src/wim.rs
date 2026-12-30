@@ -73,7 +73,7 @@ impl Wim {
         }).collect())
     }
 
-    /// Chép các file vào image khởi động của boot.wim, thay file cũ nếu có.
+    /// Chép các file hoặc cả thư mục vào image khởi động của boot.wim, thay file cũ nếu có.
     pub fn patch_boot(path: &Path, files: &[(&Path, &str)]) -> Result<(), String> {
         const WRITE_ACCESS: i32 = 4;
         const FSYNC: i32 = 0x20;

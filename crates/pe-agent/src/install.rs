@@ -3,7 +3,7 @@ use crate::stage::Stage;
 use caiwin_core::{disk::{Partition, PartitionRef, locate}, job::{Job, Phase}};
 use caiwin_winsys::{disk, machine, volume};
 use sha2::{Digest, Sha256};
-use std::{fs, io::Read, os::windows::process::CommandExt, path::Path, process::{Command, Stdio}};
+use std::{fs, io::Read, os::windows::process::CommandExt, path::Path, process::{Command, Stdio}, time::{Duration, Instant}};
 
 pub struct Failure {
     pub message: String,
@@ -15,6 +15,14 @@ type Step<T = ()> = Result<T, String>;
 pub type Progress<'a> = &'a dyn Fn(&str, f32);
 
 struct Target { partition: Partition, volume: String }
+
+/// Ổ và volume hiện ra dần sau khi WinPE nhận thiết bị: thử lại tới 20 giây rồi mới báo lỗi.
+pub fn wait_for<T>(mut f: impl FnMut() -> Step<T>) -> Step<T> {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        match f() { Err(_) if Instant::now() < end => std::thread::sleep(Duration::from_millis(500)), r => return r }
+    }
+}
 
 fn resolve(all: &[Partition], want: &PartitionRef, what: &str) -> Step<Target> {
     let partition = locate(all, want).map_err(|e| format!("{what}: {e}"))?.clone();
@@ -32,9 +40,10 @@ fn steps(stage: &Stage, progress: Progress, committed: &mut bool) -> Step {
     let job = stage.job()?;
     let mut state = stage.state()?.for_job(&job);
     *committed = state.phase != Phase::Pending;
-    let parts = disk::partitions();
-    let efi = resolve(&parts, &job.efi, "Phân vùng EFI")?;
-    let target = resolve(&parts, &job.target, "Phân vùng cài Windows")?;
+    let (efi, target) = wait_for(|| {
+        let parts = disk::partitions();
+        Ok((resolve(&parts, &job.efi, "Phân vùng EFI")?, resolve(&parts, &job.target, "Phân vùng cài Windows")?))
+    })?;
     if target.volume == stage.volume || efi.volume == stage.volume { return Err("vùng tạm trùng phân vùng cài".into()); }
 
     if state.phase == Phase::Installed {
@@ -81,6 +90,8 @@ fn steps(stage: &Stage, progress: Progress, committed: &mut bool) -> Step {
     apply(stage, &image, job.image.index, &root, progress)?;
     stage.log("apply-ok");
 
+    for set in &job.drivers { add_drivers(stage, set, &root, progress); }
+
     if let Some(xml) = unattend {
         let panther = format!("{root}Windows\\Panther");
         fs::create_dir_all(&panther).and_then(|_| fs::write(format!("{panther}\\unattend.xml"), xml)).map_err(|e| format!("ghi unattend: {e}"))?;
@@ -102,7 +113,9 @@ fn flush(volume: &str, what: &str) -> Step { volume::flush(volume).map_err(|e| f
 fn finish_boot(stage: &Stage, job: &Job, efi_volume: &str, efi_root: &str) -> Step {
     if let Some(entry) = &job.pe_boot_entry {
         let bcd = format!("{efi_root}EFI\\Microsoft\\Boot\\BCD");
-        if exec(stage, "bcdedit.exe", &["/store", &bcd, "/enum", entry]).is_ok() {
+        // bcdedit trả mã 0 cả khi mục không còn, nên phải tìm GUID trong đầu ra.
+        let found = exec(stage, "bcdedit.exe", &["/store", &bcd, "/enum", entry, "/v"]).is_ok_and(|t| t.to_ascii_lowercase().contains(&entry.to_ascii_lowercase()));
+        if found {
             exec(stage, "bcdedit.exe", &["/store", &bcd, "/delete", entry])?;
         }
         flush(efi_volume, "EFI")?;
@@ -140,6 +153,31 @@ fn exec(stage: &Stage, program: &str, args: &[&str]) -> Step<String> {
     Err(format!("{program} lỗi {}", out.status.code().unwrap_or(-1)))
 }
 
+/// Nạp driver ổ cứng có trong boot.wim để WinPE thấy được ổ. Chạy trước khi tìm vùng tạm, nên trả kết quả về để ghi nhật ký sau.
+pub fn load_storage_drivers() -> Vec<String> {
+    let Ok(exe) = std::env::current_exe() else { return Vec::new() };
+    let entries = |p: &Path| fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
+    entries(&exe.with_file_name("driver")).iter().flat_map(|d| entries(d))
+        .filter(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("inf")))
+        .map(|inf| {
+            let code = command("drvload.exe").arg(&inf).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.code());
+            format!("drvload {} ma={code:?}", inf.file_name().unwrap_or_default().to_string_lossy())
+        }).collect()
+}
+
+/// Lúc này Windows cũ đã bị xoá: một gói driver hỏng không được làm hỏng cả lần cài, chỉ ghi nhật ký.
+fn add_drivers(stage: &Stage, set: &str, root: &str, progress: Progress) {
+    let result = dism(stage, "driver", "Đang nạp driver", &[&format!("/Image:{root}"), "/Add-Driver", &format!("/Driver:{}", stage.dir.join(set).display()), "/Recurse"], package_ratio, progress);
+    stage.log(&match result { Ok(()) => format!("driver-ok {set}"), Err(e) => format!("driver-loi {set}: {e}") });
+}
+
+/// DISM in `Installing 3 of 31 - ...` cho từng gói driver.
+fn package_ratio(text: &str) -> Option<f32> {
+    let mut words = text[text.rfind("Installing ")?..].split_whitespace().skip(1);
+    let (n, _, all) = (words.next()?.parse::<f32>().ok()?, words.next()?, words.next()?.parse::<f32>().ok()?);
+    (all > 0.0).then(|| n / all)
+}
+
 /// Lấy số phần trăm cuối cùng DISM in ra, ví dụ `[==  42.0%  ]`.
 fn last_percent(text: &str) -> Option<f32> {
     let head = &text[..text.rfind('%')?];
@@ -147,18 +185,21 @@ fn last_percent(text: &str) -> Option<f32> {
 }
 
 fn apply(stage: &Stage, image: &Path, index: u32, root: &str, progress: Progress) -> Step {
-    progress("Đang cài Windows", 0.0);
-    let mut child = command("dism.exe")
-        .args(["/English", "/Apply-Image", &format!("/ImageFile:{}", image.display()), &format!("/Index:{index}"), &format!("/ApplyDir:{root}"),
-            &format!("/LogPath:{}", stage.dir.join("dism.log").display())])
+    dism(stage, "apply", "Đang cài Windows", &["/Apply-Image", &format!("/ImageFile:{}", image.display()), &format!("/Index:{index}"), &format!("/ApplyDir:{root}")],
+        |t| last_percent(t).map(|p| p / 100.0), progress)
+}
+
+fn dism(stage: &Stage, tag: &str, label: &str, args: &[&str], ratio: fn(&str) -> Option<f32>, progress: Progress) -> Step {
+    progress(label, 0.0);
+    let mut child = command("dism.exe").arg("/English").args(args).arg(format!("/LogPath:{}", stage.dir.join("dism.log").display()))
         .stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("dism: {e}"))?;
     let mut out = child.stdout.take().ok_or("dism: không đọc được đầu ra")?;
     let (mut buf, mut tail, mut logged) = ([0u8; 512], String::new(), 0);
     while let Ok(n @ 1..) = out.read(&mut buf) {
         tail.push_str(&String::from_utf8_lossy(&buf[..n]));
-        if let Some(p) = last_percent(&tail) {
-            progress("Đang cài Windows", p / 100.0);
-            if p as u32 / 10 > logged { logged = p as u32 / 10; stage.log(&format!("apply {}%", logged * 10)); }
+        if let Some(p) = ratio(&tail) {
+            progress(label, p);
+            if (p * 10.0) as u32 > logged { logged = (p * 10.0) as u32; stage.log(&format!("{tag} {}%", logged * 10)); }
         }
         if tail.len() > 2000 { tail = tail.chars().rev().take(500).collect::<Vec<_>>().into_iter().rev().collect(); }
     }
@@ -170,7 +211,11 @@ fn apply(stage: &Stage, image: &Path, index: u32, root: &str, progress: Progress
 
 #[cfg(test)]
 mod tests {
-    use super::last_percent;
+    use super::{last_percent, package_ratio};
+    #[test] fn doc_tien_do_driver() {
+        assert_eq!(package_ratio("Found 4 driver package(s) to install.\r\nInstalling 1 of 4 - D:\\a.inf: ok\r\nInstalling 2 of 4 - D:"), Some(0.5));
+        assert_eq!(package_ratio("Installing 2 o"), None);
+    }
     #[test] fn doc_phan_tram_dism() {
         assert_eq!(last_percent("[=   2.0%  ]\r[== 42.5%   "), Some(42.5));
         assert_eq!(last_percent("Deployment Image"), None);

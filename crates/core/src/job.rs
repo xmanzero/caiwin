@@ -19,6 +19,9 @@ pub struct Job {
     pub image: Image,
     /// Tên file unattend trong vùng tạm.
     pub unattend: Option<String>,
+    /// Thư mục driver trong vùng tạm, nạp vào Windows mới sau khi bung image.
+    #[serde(default)]
+    pub drivers: Vec<String>,
     /// GUID mục khởi động WinPE trong BCD, để đặt làm mặc định trước khi format.
     pub pe_boot_entry: Option<String>,
 }
@@ -41,7 +44,7 @@ impl Job {
         if job.id.is_empty() { return Err("job.json thiếu mã lần cài".into()); }
         if job.target == job.efi { return Err("phân vùng cài trùng phân vùng EFI".into()); }
         if job.image.index == 0 || job.image.sha256.len() != 64 { return Err("thông tin image không hợp lệ".into()); }
-        if !plain_name(&job.image.file) || !job.unattend.as_deref().is_none_or(plain_name) { return Err("tên file trong job.json không hợp lệ".into()); }
+        if !plain_name(&job.image.file) || !job.unattend.as_deref().is_none_or(plain_name) || !job.drivers.iter().all(|d| plain_name(d)) { return Err("tên file trong job.json không hợp lệ".into()); }
         Ok(job)
     }
 }
@@ -71,6 +74,11 @@ mod tests {
           "image":{{"file":"{file}","index":6,"sha256":"{}"}},"unattend":null,"pe_boot_entry":null}}"#, "a".repeat(64))
     }
     #[test] fn doc_job_hop_le() { assert_eq!(Job::parse(&json(1, "E", "install.wim")).unwrap().image.index, 6); }
+    #[test] fn driver_khong_duoc_tro_ra_ngoai() {
+        let with = |d: &str| Job::parse(&json(1, "E", "install.wim").replace(r#""unattend""#, &format!(r#""drivers":["{d}"],"unattend""#)));
+        assert_eq!(with("driver-may").unwrap().drivers, ["driver-may"]);
+        assert!(with("..").is_err());
+    }
     #[test] fn trang_thai_lan_cai_truoc_bi_bo_qua() {
         let job = Job::parse(&json(1, "E", "install.wim")).unwrap();
         let done = |id: &str| State { job_id: id.into(), phase: Phase::Installed, attempts: 1 }.for_job(&job);

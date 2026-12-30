@@ -11,9 +11,9 @@ class VM:
     cpu = "host,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_vpindex,hv_runtime,hv_synic,hv_stimer,hv_time,hv_frequencies"
     smp = "6"
 
-    def __init__(self, name, secure=True, base=None):
-        """base: thư mục có win.qcow2 + vars.fd của một Windows đã cài sẵn."""
-        self.d = f"{ROOT}/vm/{name}"; self.name = name; self.t0 = time.time()
+    def __init__(self, name, secure=True, base=None, bus="nvme", extra=()):
+        """base: thư mục có win.qcow2 + vars.fd của một Windows đã cài sẵn. bus="virtio-blk-pci": ổ mà WinPE không tự nhận."""
+        self.d = f"{ROOT}/vm/{name}"; self.name = name; self.bus = bus; self.extra = list(extra); self.t0 = time.time()
         # Không cho hai lượt cùng tên chạy một lúc: chúng sẽ đè đĩa và nhật ký của nhau.
         os.makedirs(f"{ROOT}/vm", exist_ok=True); self.lock = open(f"{ROOT}/vm/{name}.lock", "w")
         fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -54,7 +54,7 @@ class VM:
              "-global", "ICH9-LPC.disable_s3=1",
              "-global", "driver=cfi.pflash01,property=secure,value=on",
              "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={OV}{self.code}", "-drive", f"if=pflash,format=raw,unit=1,file={self.d}/vars.fd",
-             "-drive", f"file={self.disk},if=none,id=t,discard=unmap", "-device", f"nvme,drive=t,serial=DISK,bootindex=1",
+             "-drive", f"file={self.disk},if=none,id=t,discard=unmap", "-device", f"{self.bus},drive=t,serial=DISK,bootindex=1", *self.extra,
              "-chardev", f"socket,id=tpm,path={self.tpmdir}/sock", "-tpmdev", "emulator,id=tpm0,chardev=tpm", "-device", "tpm-crb,tpmdev=tpm0",
              "-display", "none", "-vga", "std", "-nic", "none", "-qmp", f"unix:{self.d}/qmp.sock,server=on,wait=off"]
         if pe or no_reboot: a += ["-no-reboot"]
@@ -84,10 +84,11 @@ class VM:
         """Chờ máy ảo tắt, hoặc nhật ký có chuỗi until. Trả về False nếu quá giờ."""
         end = time.time() + limit; last = 0
         while time.time() < end:
-            if not self.running(): return until is None
+            alive = self.running()  # hỏi trước khi đọc nhật ký: máy có thể tắt ngay sau dòng cần tìm
             if until:
                 log = self.log()
                 if after in log and until in (log.split(after)[-1] if after else log): return True
+            if not alive: return until is None
             if shots: self.shot(shots)
             if time.time() - last > 15: last = time.time(); self.shot(f"t{last - self.t0:04.0f}")  # ảnh theo thời gian để tra lỗi
             time.sleep(step)

@@ -224,3 +224,21 @@ Bài học, không được bỏ khi sửa code:
 - `state.json` gắn với mã lần cài, để vùng tạm cũ không làm bỏ qua lần cài mới.
 
 Chưa thử: BIOS cũ/MBR, VMD, BitLocker đang bật, ISO dùng `install.esd`, máy chỉ có một ổ C: (tạo vùng tạm bằng cách thu nhỏ), rút điện đúng lúc `bcdboot` đang ghi.
+
+### Driver (30/12/2026)
+
+- Mặc định `prepare` xuất mọi driver hãng thứ ba của Windows đang chạy (`pnputil /export-driver`) vào `CaiWin.tmp\driver-may`, bỏ nhóm máy in. `--drivers none` để tắt; `--driver-dir THU-MUC` để thêm driver ngoài (Intel VMD/RST…).
+- Driver nhóm ổ cứng (theo `ClassGuid`) được đưa thêm vào `boot.wim`; `pe-agent` chạy `drvload` trước khi tìm vùng tạm. Các gói còn lại chỉ nạp vào Windows mới, bằng `dism /Add-Driver` sau khi bung image.
+- Nạp driver lỗi thì chỉ ghi nhật ký (`driver-loi`), không dừng: lúc đó Windows cũ đã bị xoá.
+
+| Thử | Kết quả |
+|---|---|
+| Máy ảo, ổ virtio (WinPE không tự nhận, giống VMD), có driver | Đạt: WinPE thấy ổ, cài xong, vào Desktop |
+| Như trên, `--drivers none` (đối chứng) | Đạt: tự về Windows cũ, chưa xoá gì |
+| Máy thật số 1, 34 gói | Đạt: 520 giây, RTX 3060 nhận driver NVIDIA 32.0.15.6094, không thiết bị lỗi, D: giữ nguyên |
+
+Bài học:
+- Sau `drvload`, ổ và volume hiện ra dần. Phải chờ rồi mới tìm vùng tạm, không thì báo "tìm thấy 0".
+- `bcdedit /enum {guid}` trả mã 0 cả khi mục không tồn tại. Phải tìm GUID trong đầu ra.
+
+VMD thật vẫn chưa thử; bài virtio chỉ chứng minh cơ chế nạp driver.

@@ -1,3 +1,4 @@
+use crate::drivers;
 use caiwin_core::{disk::Partition, job::{Image, JOB_VERSION, Job, STAGE_DIR}};
 use caiwin_image::{iso::Iso, wim::Wim};
 use caiwin_winsys::{disk, volume};
@@ -14,6 +15,7 @@ pub struct Plan {
     target_letter: char, stage_letter: char,
     target: Partition, efi: Partition,
     source: Source, index: u32, edition: String, agent: PathBuf, unattend: Option<PathBuf>,
+    backup: bool, extra: Option<PathBuf>,
     need: u64, free: u64,
 }
 
@@ -84,12 +86,15 @@ impl Plan {
         let edition = format!("{} build {}", chosen.name, chosen.build);
         let unattend = opt.contains_key("unattend").then(|| file(opt, "unattend")).transpose()?;
         let stage = stage_dir(stage_letter);
+        let backup = match opt.get("drivers").map_or("backup", String::as_str) { "backup" => true, "none" => false, _ => return Err("--drivers phải là backup hoặc none".into()) };
+        let extra = opt.get("driver-dir").map(PathBuf::from);
+        if let Some(d) = &extra { drivers::check_extra(d, &stage)?; }
         // Chỉ tính file chưa nằm sẵn trong vùng tạm, cộng 10% dự phòng.
         let size = |p: &PathBuf| if same_file(p, &stage.join(p.file_name().unwrap_or_default())) { 0 } else { fs::metadata(p).map_or(0, |m| m.len()) };
-        let need = [&source.image, &source.pe, &source.sdi].into_iter().map(size).sum::<u64>() / 10 * 11 + (64 << 20);
+        let need = [&source.image, &source.pe, &source.sdi].into_iter().map(size).sum::<u64>() / 10 * 11 + (64 << 20) + extra.as_deref().map_or(Ok(0), drivers::size)?;
         let free = volume::free_bytes(&format!("{stage_letter}:\\")).map_err(|e| e.to_string())?;
         if free < need { return Err(format!("ổ {stage_letter}: cần {} MB, chỉ trống {} MB", need >> 20, free >> 20)); }
-        Ok(Self { target_letter, stage_letter, target, efi: efi.clone(), source, index, edition, agent, unattend, need, free })
+        Ok(Self { target_letter, stage_letter, target, efi: efi.clone(), source, index, edition, agent, unattend, backup, extra, need, free })
     }
 
     /// Mọi bước đều có thể huỷ; hẹn khởi động là bước cuối cùng.
@@ -100,14 +105,36 @@ impl Plan {
         // Xoá kế hoạch cũ trước: nếu hỏng giữa chừng thì WinPE không thấy job nào để chạy.
         for f in ["job.json", "state.json", "state.new"] { remove(&dir.join(f))?; }
         let backup = dir.join("bcd-goc.bak");
-        if !backup.exists() { bcd(&["/export", &backup.to_string_lossy()])?; }
+        remove(&backup)?;
+        bcd(&["/export", &backup.to_string_lossy()])?;
+
+        // Driver trước: dung lượng của chúng chỉ biết được sau khi xuất.
+        let mut sets = Vec::new();
+        for old in [drivers::BACKUP, drivers::EXTRA] { drivers::clean(&dir.join(old))?; }
+        if self.backup {
+            let count = drivers::backup(&dir.join(drivers::BACKUP))?;
+            println!("Sao lưu driver: {count} gói");
+            if count > 0 { sets.push(drivers::BACKUP.to_string()); }
+        }
+        if let Some(d) = &self.extra {
+            drivers::copy_extra(d, &dir.join(drivers::EXTRA))?;
+            sets.push(drivers::EXTRA.to_string());
+        }
+        let free = volume::free_bytes(&format!("{}:\\", self.stage_letter)).map_err(|e| e.to_string())?;
+        if free < self.need { return Err(format!("sau khi sao lưu driver, ổ {}: cần {} MB, chỉ trống {} MB", self.stage_letter, self.need >> 20, free >> 20)); }
 
         let sha256 = copy(&self.source.image, &dir.join("install.wim"))?;
         let boot = dir.join("boot.wim");
         copy(&self.source.pe, &boot)?;
         let shell = dir.join("winpeshl.ini");
         write(&shell, WINPESHL.as_bytes())?;
-        Wim::patch_boot(&boot, &[(&self.agent, "\\caiwin\\pe-agent.exe"), (&shell, "\\Windows\\System32\\winpeshl.ini")])?;
+        let mut storage = Vec::new();
+        for s in &sets { storage.extend(drivers::storage(&dir.join(s))?); }
+        println!("Driver ổ cứng cho WinPE: {}", storage.len());
+        let storage: Vec<_> = storage.into_iter().enumerate().map(|(i, p)| (p, format!("\\caiwin\\driver\\{i}"))).collect();
+        let mut files = vec![(self.agent.as_path(), "\\caiwin\\pe-agent.exe"), (shell.as_path(), "\\Windows\\System32\\winpeshl.ini")];
+        files.extend(storage.iter().map(|(from, to)| (from.as_path(), to.as_str())));
+        Wim::patch_boot(&boot, &files)?;
         copy(&self.source.sdi, &dir.join("boot.sdi"))?;
         if let Some(u) = &self.unattend { copy(u, &dir.join("unattend.xml"))?; }
 
@@ -120,7 +147,7 @@ impl Plan {
         let job = Job {
             version: JOB_VERSION, id, target: self.target.reference.clone(), efi: self.efi.reference.clone(),
             image: Image { file: "install.wim".into(), index: self.index, sha256 },
-            unattend: self.unattend.as_ref().map(|_| "unattend.xml".into()), pe_boot_entry: Some(entry.clone()),
+            unattend: self.unattend.as_ref().map(|_| "unattend.xml".into()), drivers: sets, pe_boot_entry: Some(entry.clone()),
         };
         let text = serde_json::to_string_pretty(&job).map_err(|e| e.to_string())?;
         Job::parse(&text)?;
@@ -137,6 +164,7 @@ impl fmt::Display for Plan {
         writeln!(f, "SẼ XOÁ SẠCH ổ {}: ({:.1} GB, đĩa {})", self.target_letter, gb(self.target.reference.size), self.target.disk_number)?;
         writeln!(f, "EFI: {} MB, đĩa {}", self.efi.reference.size >> 20, self.efi.disk_number)?;
         writeln!(f, "File cài: {} (bản số {}: {})", self.source.image.display(), self.index, self.edition)?;
+        writeln!(f, "Driver: {}{}", if self.backup { "sao lưu và nạp lại driver đang có" } else { "không sao lưu" }, self.extra.as_ref().map(|d| format!(", thêm {}", d.display())).unwrap_or_default())?;
         write!(f, "Vùng tạm: {} (cần {:.1} GB, trống {:.1} GB)", stage_dir(self.stage_letter).display(), gb(self.need), gb(self.free))
     }
 }
@@ -222,7 +250,8 @@ fn remove_boot(dir: &Path) -> Step {
     let ids = dir.join("bcd-ids.txt");
     let Ok(text) = fs::read_to_string(&ids) else { return Ok(()) };
     for id in text.split_whitespace() {
-        if bcd(&["/enum", id]).is_ok() { bcd(&["/delete", id])?; }
+        // bcdedit trả mã 0 cả khi mục không còn, nên phải tìm GUID trong đầu ra (/v: không in tên tắt).
+        if bcd(&["/enum", id, "/v"]).is_ok_and(|t| guid_in(&t).is_some()) { bcd(&["/delete", id])?; }
     }
     remove(&ids)
 }

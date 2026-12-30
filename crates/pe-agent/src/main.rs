@@ -23,9 +23,15 @@ fn main() -> ExitCode {
             let step = step.to_owned();
             let _ = weak.upgrade_in_event_loop(move |ui| { ui.set_step(step.into()); ui.set_ratio(ratio); });
         }};
-        let result = Stage::open().map_err(|message| install::Failure { message, committed: false }).and_then(|s| {
+        show("Đang nhận ổ cứng", 0.0);
+        let loaded = install::load_storage_drivers();
+        // Driver mới nạp: chờ mọi ổ hiện ra, để không bỏ sót một vùng tạm thứ hai.
+        if !loaded.is_empty() { std::thread::sleep(Duration::from_secs(3)); }
+        let result = install::wait_for(Stage::open).map_err(|e| install::Failure {
+            message: if loaded.is_empty() { e } else { format!("{e} ({})", loaded.join("; ")) }, committed: false }).and_then(|s| {
             let s = STAGE.get_or_init(|| Arc::new(s));
             s.log(&format!("start winpe={} secureboot={:?}", caiwin_winsys::machine::is_winpe(), caiwin_winsys::machine::secure_boot()));
+            for line in &loaded { s.log(line); }
             install::run(s, &show)
         });
         match result {
