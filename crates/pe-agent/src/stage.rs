@@ -43,6 +43,6 @@ impl Stage {
             f.sync_all()?;
             fs::rename(&tmp, &real)
         };
-        write().map_err(|e| format!("ghi state.json: {e}"))
+        write().and_then(|_| volume::flush(&self.volume)).map_err(|e| format!("ghi state.json: {e}"))
     }
 }

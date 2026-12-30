@@ -1,7 +1,7 @@
 //! Nối phân vùng với volume của Windows và gắn ký tự ổ tạm.
 use crate::{disk::{open_device, query}, wide};
 use caiwin_core::disk::Partition;
-use std::{io, path::Path};
+use std::{io, os::windows::fs::OpenOptionsExt, path::Path};
 use windows_sys::Win32::{Foundation::{INVALID_HANDLE_VALUE, MAX_PATH}, Storage::FileSystem::*, System::Ioctl::VOLUME_DISK_EXTENTS};
 
 /// CTL_CODE('V', 0, METHOD_BUFFERED, FILE_ANY_ACCESS); windows-sys không khai báo sẵn.
@@ -56,6 +56,14 @@ pub fn from_letter(letter: char) -> io::Result<String> {
     let mut buf = [0u16; 64];
     if unsafe { GetVolumeNameForVolumeMountPointW(wide(&format!("{letter}:\\")).as_ptr(), buf.as_mut_ptr(), 64) } == 0 { return Err(io::Error::last_os_error()); }
     Ok(text(&buf))
+}
+
+/// Đẩy mọi thứ còn trong bộ nhớ đệm của volume xuống đĩa, kể cả metadata.
+/// sync_all trên từng file KHÔNG đủ: đổi tên file và ghi BCD vẫn mất khi mất điện.
+pub fn flush(volume: &str) -> io::Result<()> {
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    std::fs::OpenOptions::new().write(true).access_mode(GENERIC_WRITE).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(volume.trim_end_matches('\\'))?.sync_all()
 }
 
 pub fn free_bytes(root: &str) -> io::Result<u64> {

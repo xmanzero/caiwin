@@ -39,7 +39,7 @@ fn steps(stage: &Stage, progress: Progress, committed: &mut bool) -> Step {
 
     if state.phase == Phase::Installed {
         // Mất điện đúng lúc dọn dẹp: Windows đã xong, chỉ cần trả lại khởi động.
-        return finish_boot(stage, &job, &volume::ensure_letter(&efi.volume).map_err(|e| e.to_string())?);
+        return finish_boot(stage, &job, &efi.volume, &volume::ensure_letter(&efi.volume).map_err(|e| e.to_string())?);
     }
 
     // --- Trước điểm không quay lại: chỉ đọc ---
@@ -55,6 +55,10 @@ fn steps(stage: &Stage, progress: Progress, committed: &mut bool) -> Step {
     if let Some(entry) = &job.pe_boot_entry {
         exec(stage, "bcdedit.exe", &["/store", &bcd, "/default", entry])?;
         exec(stage, "bcdedit.exe", &["/store", &bcd, "/timeout", "3"])?;
+        flush(&efi.volume, "EFI")?;
+        // Đọc lại: chưa chắc chắn WinPE là mặc định thì chưa được xoá gì.
+        let now = exec(stage, "bcdedit.exe", &["/store", &bcd, "/enum", "{bootmgr}"])?;
+        if !now.to_ascii_lowercase().contains(&entry.to_ascii_lowercase()) { return Err("không đặt được WinPE làm mặc định".into()); }
     }
     state.attempts += 1;
     state.phase = Phase::Installing;
@@ -80,19 +84,25 @@ fn steps(stage: &Stage, progress: Progress, committed: &mut bool) -> Step {
     }
     progress("Đang tạo khởi động", 1.0);
     exec(stage, "bcdboot.exe", &[&format!("{root}Windows"), "/s", efi_root.trim_end_matches('\\'), "/f", "UEFI"])?;
+    // Windows mới phải nằm trên đĩa trước khi ghi nhận là đã cài.
+    flush(&target.volume, "phân vùng cài")?;
+    flush(&efi.volume, "EFI")?;
     stage.log("boot-ok");
     state.phase = Phase::Installed;
     stage.save(&state)?;
-    finish_boot(stage, &job, &efi_root)
+    finish_boot(stage, &job, &efi.volume, &efi_root)
 }
 
+fn flush(volume: &str, what: &str) -> Step { volume::flush(volume).map_err(|e| format!("ghi {what} xuống đĩa: {e}")) }
+
 /// bcdboot đã đặt Windows mới làm mặc định; gỡ mục WinPE. Mục không còn thì coi như xong.
-fn finish_boot(stage: &Stage, job: &Job, efi_root: &str) -> Step {
+fn finish_boot(stage: &Stage, job: &Job, efi_volume: &str, efi_root: &str) -> Step {
     if let Some(entry) = &job.pe_boot_entry {
         let bcd = format!("{efi_root}EFI\\Microsoft\\Boot\\BCD");
         if exec(stage, "bcdedit.exe", &["/store", &bcd, "/enum", entry]).is_ok() {
             exec(stage, "bcdedit.exe", &["/store", &bcd, "/delete", entry])?;
         }
+        flush(efi_volume, "EFI")?;
     }
     stage.log("installed");
     Ok(())
@@ -119,9 +129,9 @@ fn command(program: &str) -> Command {
     c
 }
 
-fn exec(stage: &Stage, program: &str, args: &[&str]) -> Step {
+fn exec(stage: &Stage, program: &str, args: &[&str]) -> Step<String> {
     let out = command(program).args(args).output().map_err(|e| format!("{program}: {e}"))?;
-    if out.status.success() { return Ok(()); }
+    if out.status.success() { return Ok(String::from_utf8_lossy(&out.stdout).into_owned()); }
     let detail = [out.stdout, out.stderr].concat();
     stage.log(&format!("{program} {args:?} ma={:?}: {}", out.status.code(), String::from_utf8_lossy(&detail).split_whitespace().collect::<Vec<_>>().join(" ")));
     Err(format!("{program} lỗi {}", out.status.code().unwrap_or(-1)))

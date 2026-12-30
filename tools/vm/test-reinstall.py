@@ -14,7 +14,7 @@ try:
         vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", src, "CaiWin.tmp/" + dst)
     vm.start(pe=False)
     checks["chuan bi xong"] = vm.wait(300, until="prepare ma=0")
-    checks["WinPE tu o cung"] = checks["chuan bi xong"] and vm.wait(400, until=CUT[case], step=0.3, after=NEW)
+    checks["WinPE tu o cung"] = checks["chuan bi xong"] and vm.wait(1100, until=CUT[case], step=0.3, after=NEW)
     vm.say("RUT DIEN"); vm.power_cut()
     at_cut = vm.log().split(NEW)[-1]; vm.start(pe=False)
     checks["tu tat sau khi bat lai"] = vm.wait(1100, shots="sau-cat"); vm.power_cut()

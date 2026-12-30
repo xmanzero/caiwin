@@ -7,7 +7,7 @@ caiwin-cli.exe prepare --target C --stage %1 --image install.wim --index 1 --pe 
 rem Dat chuyen huong o dau dong: "ma=0>>" se bi hieu la luong so 0
 >>caiwin.log echo [caiwin] prepare ma=%errorlevel%
 bcdedit /enum all > bcd-truoc.txt
-shutdown /r /t 3
+shutdown /r /f /t 0
 exit /b
 :sau
 bcdedit /enum all > bcd-sau.txt
