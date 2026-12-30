@@ -1,9 +1,10 @@
 //! Giao diện chính. Mọi việc chậm chạy ở một luồng riêng, lần lượt từng việc.
 #![windows_subsystem = "windows"]
 slint::include_modules!();
+mod after;
 mod work;
 
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc};
 use work::{Choice, Task};
 
@@ -14,6 +15,7 @@ fn capture(ui: &MainWindow, dir: String) {
     timer.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(1), move || {
         let Some(ui) = weak.upgrade() else { return };
         step += 1;
+        if let Some(tab) = std::env::var("CAIWIN_TAB").ok().and_then(|v| v.parse().ok()) { ui.set_tab(tab); }
         if step < wait { return; }
         if let Ok(img) = ui.window().take_snapshot() {
             let mut out = format!("P6 {} {} 255\n", img.width(), img.height()).into_bytes();
@@ -26,14 +28,17 @@ fn capture(ui: &MainWindow, dir: String) {
 
 fn choice(ui: &MainWindow) -> Choice {
     let s = ui.global::<S>();
+    let mut pick: Vec<String> = [s.get_apps(), s.get_tweaks(), s.get_bloat()].iter().flat_map(|l| l.iter()).filter(|i| i.on).map(|i| i.id.into()).collect();
+    pick.extend(s.get_offices().row_data(s.get_office() as usize).map(|o| String::from(o.id)).filter(|id| !id.is_empty()));
     Choice {
         iso: s.get_iso().into(), edition: s.get_edition() as u32 + 1, target: s.get_target().into(), stage: s.get_stage().into(), keep: s.get_keep(),
         drivers: s.get_drivers().into(), driver_dir: s.get_driver_dir().into(),
-        pc: s.get_pc().into(), user: s.get_user().into(), password: s.get_password().into(), no_encrypt: s.get_no_encrypt(),
+        pc: s.get_pc().into(), user: s.get_user().into(), password: s.get_password().into(), no_encrypt: s.get_no_encrypt(), pick: pick.join(","),
     }
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    if std::env::args().nth(1).as_deref() == Some("sau-cai") { return after::run(); }
     let ui = MainWindow::new()?;
     let (send, tasks) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
@@ -71,6 +76,23 @@ fn main() -> Result<(), slint::PlatformError> {
         s.set_ratio(0.0);
         s.set_dialog("run".into());
         let _ = send.send(Task::Prepare(choice(&ui)));
+    }});
+    s.on_download({ let (weak, send, stop) = (ui.as_weak(), send.clone(), stop.clone()); move || {
+        let Some(ui) = weak.upgrade() else { return };
+        stop.store(false, Ordering::Relaxed);
+        let s = ui.global::<S>();
+        s.set_step("Đang tải phần mềm".into());
+        s.set_ratio(0.0);
+        s.set_dialog("run".into());
+        let _ = send.send(Task::Download(choice(&ui)));
+    }});
+    s.on_preset({ let (weak, refresh) = (ui.as_weak(), refresh.clone()); move |list, on| {
+        let Some(ui) = weak.upgrade() else { return };
+        let s = ui.global::<S>();
+        let items = match list { 0 => s.get_apps(), 1 => s.get_tweaks(), _ => s.get_bloat() };
+        for n in 0..items.row_count() { if let Some(mut i) = items.row_data(n) { i.on = on && i.recommend; items.set_row_data(n, i); } }
+        if list == 0 && !on { s.set_office(0); }
+        refresh();
     }});
     s.on_stop({ let (weak, stop) = (ui.as_weak(), stop.clone()); move || {
         stop.store(true, Ordering::Relaxed);

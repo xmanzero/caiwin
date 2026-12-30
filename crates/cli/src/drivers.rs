@@ -44,7 +44,7 @@ pub const BACKUP: &str = "driver-may";
 pub const EXTRA: &str = "driver-them";
 
 /// Mọi file trong thư mục, kể cả thư mục con. Không đi theo liên kết.
-fn files(dir: &Path) -> Step<Vec<PathBuf>> {
+pub fn files(dir: &Path) -> Step<Vec<PathBuf>> {
     let err = |e: std::io::Error| format!("đọc {}: {e}", dir.display());
     let mut out = Vec::new();
     for entry in fs::read_dir(dir).map_err(err)? {

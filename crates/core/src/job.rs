@@ -22,6 +22,9 @@ pub struct Job {
     /// Thư mục driver trong vùng tạm, nạp vào Windows mới sau khi bung image.
     #[serde(default)]
     pub drivers: Vec<String>,
+    /// File và thư mục trong vùng tạm chép sang AFTER_DIR của Windows mới: phần mềm, phần đã chọn ở Tab 3.
+    #[serde(default)]
+    pub carry: Vec<String>,
     /// Vùng tạm là phân vùng riêng do thu nhỏ ổ Windows: Windows mới phải xoá nó đi.
     #[serde(default)]
     pub temp_stage: Option<TempStage>,
@@ -59,7 +62,7 @@ impl Job {
         if job.target == job.efi { return Err("phân vùng cài trùng phân vùng EFI".into()); }
         if job.temp_stage.as_ref().is_some_and(|t| t.partition == job.target || t.partition == job.efi || t.shrunk_mb == 0) { return Err("vùng tạm không hợp lệ".into()); }
         if job.image.index == 0 || job.image.sha256.len() != 64 { return Err("thông tin image không hợp lệ".into()); }
-        if !plain_name(&job.image.file) || !job.unattend.as_deref().is_none_or(plain_name) || !job.drivers.iter().all(|d| plain_name(d)) { return Err("tên file trong job.json không hợp lệ".into()); }
+        if !plain_name(&job.image.file) || !job.unattend.as_deref().is_none_or(plain_name) || !job.drivers.iter().chain(&job.carry).all(|d| plain_name(d)) { return Err("tên file trong job.json không hợp lệ".into()); }
         Ok(job)
     }
 }

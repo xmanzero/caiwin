@@ -13,6 +13,9 @@ pub struct Unattend<'a> {
 /// Lệnh dọn dẹp bắt buộc: gỡ mục khởi động còn sót, xoá ổ cài đặt tạm.
 pub const FINISH: &str = r"cmd /c if exist %ProgramData%\CaiWin\caiwin-cli.exe %ProgramData%\CaiWin\caiwin-cli.exe finish";
 
+/// Mở cửa sổ cài phần mềm, tuỳ chỉnh. `start`: không giữ màn hình đăng nhập lại chờ.
+pub const AFTER: &str = r#"cmd /c if exist %ProgramData%\CaiWin\sau-cai.json start "" %ProgramData%\CaiWin\caiwin.exe sau-cai"#;
+
 /// Windows Setup dừng giữa chừng nếu tên không hợp lệ, nên phải chặn trước khi cài.
 pub fn check_names(computer: &str, user: &str) -> Result<(), String> {
     if computer.is_empty() || computer.len() > 15 || !computer.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || computer.starts_with('-') || computer.ends_with('-') || computer.chars().all(|c| c.is_ascii_digit()) {

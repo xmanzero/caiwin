@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Cài lại từ trong Windows cũ, chỉ có một đĩa, rút điện giữa chừng. Cần base/win.qcow2.
-Dùng: test-reinstall.py truoc-xoa | sau-format | sau-boot"""
-import re, subprocess, sys, time
+Dùng: test-reinstall.py truoc-xoa | sau-format | sau-boot
+ESD=1: dùng bộ cài nén kiểu ESD (tmpb/install.esd), như ISO của Media Creation Tool."""
+import os, re, subprocess, sys, time
 from vmlib import ROOT, STAGE_OFF, STAGE_SIZE, VM
 
 CUT = {"truoc-xoa": "] start", "sau-format": "format-ok", "sau-boot": "boot-ok"}
 case = sys.argv[1]
-vm = VM(case, base=f"{ROOT}/base"); checks = {}
+vm = VM(case + ("-esd" if os.environ.get("ESD") else ""), base=f"{ROOT}/base"); checks = {}
 NEW = "] prepare ma="  # nhật ký của lần cài đầu nằm trước dòng này
 try:
     for src, dst in ((f"{ROOT}/pe/iso-files/sources/boot.wim", "pe.wim"), (f"{ROOT}/pe/iso-files/boot/boot.sdi", "pe.sdi"),
                      *((f"{ROOT}/dist/{f}", f) for f in ("caiwin-cli.exe", "pe-agent.exe", "libwim-15.dll")), (f"{ROOT}/unattend.xml", "unattend.xml"), (f"{ROOT}/test.cmd", "test.cmd")):
         vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", src, "CaiWin.tmp/" + dst)
+    if os.environ.get("ESD"): vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", f"{ROOT}/tmpb/install.esd", "CaiWin.tmp/install.wim")
     vm.start(pe=False, no_reboot=True)
     checks["chuan bi xong"] = vm.wait(300, until="prepare ma=0")
     # Windows trong máy ảo đôi khi đứng rất lâu ở cuối bước tắt máy; quá 60 giây thì bật nguội.

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Cài Windows bằng chuột thật trên giao diện caiwin: chọn "Tạo ổ cài đặt", bấm Cài, xác nhận, khởi động lại, tới Desktop.
-ISO nằm trên một ổ thứ hai (tmpb/iso-disk.raw)."""
+ISO nằm trên một ổ thứ hai (tmpb/iso-disk.raw).
+Phần mềm khuyên dùng (và .NET 3.5) được tải trong Windows cũ; sau đó rút mạng, Windows mới phải tự cài đủ."""
 import json, os, re, subprocess, sys, time
 from PIL import Image
 from vmlib import ROOT, STAGE_OFF, STAGE_SIZE, VM
@@ -63,7 +64,7 @@ def click(vm, x, y):
     for down in (True, False):
         qmp(vm, {"execute": "input-send-event", "arguments": {"events": [{"type": "btn", "data": {"down": down, "button": "left"}}]}}); time.sleep(0.15)
 
-vm = VM("giao-dien", base=f"{ROOT}/base", extra=["-drive", f"file={ISO},format=raw,if=none,id=iso,snapshot=on", "-device", "nvme,serial=ISO,drive=iso", "-device", "qemu-xhci", "-device", "usb-tablet"]); checks = {}
+vm = VM("giao-dien", base=f"{ROOT}/base", extra=["-drive", f"file={ISO},format=raw,if=none,id=iso,snapshot=on", "-device", "nvme,serial=ISO,drive=iso", "-device", "qemu-xhci", "-device", "usb-tablet", "-netdev", "user,id=n0", "-device", "e1000e,netdev=n0,id=nic0"]); checks = {}
 def put(src, dst): vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", src, "CaiWin.tmp/" + dst)
 def text(name, body):
     path = f"{ROOT}/tmpb/gd-{name}"; open(path, "w", newline="").write(body.replace("\n", "\r\n")); return path
@@ -81,7 +82,7 @@ def until(limit, f):
 
 try:
     first = vm.parts(); C = max(first, key=lambda p: p[1]); old = {p[2] for p in first}
-    for src, dst in ((text("test.cmd", CMD), "test.cmd"), (text("gd.ps1", PS), "gd.ps1"), *((f"{ROOT}/dist/{f}", f) for f in ("caiwin.exe", "caiwin-cli.exe", "pe-agent.exe", "libwim-15.dll"))): put(src, dst)
+    for src, dst in ((text("test.cmd", CMD), "test.cmd"), (text("gd.ps1", PS), "gd.ps1"), (f"{ROOT}/dist/danh-muc-thu.json", "danh-muc.json"), *((f"{ROOT}/dist/{f}", f) for f in ("caiwin.exe", "caiwin-cli.exe", "pe-agent.exe", "libwim-15.dll"))): put(src, dst)
     vm.start(pe=False)
     checks["mo giao dien"] = vm.wait(240, until="gd goc="); m = re.search(r"goc=(-?\d+),(-?\d+) co=(\d+)x(\d+)", vm.log()); ox, oy, w, h = map(int, m.groups()); vm.say(m.group(0)); time.sleep(10)
     at = lambda x, y: click(vm, ox + x, oy + y)
@@ -105,12 +106,13 @@ try:
         vm.shot("6-cho"); im = Image.open(f"{vm.d}/6-cho.png").convert("RGB")
         p = [(x, y) for y in range(box[1] + 60, box[3], 2) for x in range(box[0] + 330, box[2], 2) if BLUE(im.getpixel((x, y)))]
         return (sum(q[0] for q in p) // len(p), sum(q[1] for q in p) // len(p)) if len(p) > 900 else None
-    r = until(400, ready); checks["chuan bi xong"] = bool(r); mid = vm.parts(); checks["them o cai dat"] = len(mid) == len(first) + 1
+    r = until(700, ready); checks["chuan bi xong"] = bool(r); mid = vm.parts(); checks["them o cai dat"] = len(mid) == len(first) + 1
     if r:
-        vm.shot("7-san-sang"); click(vm, *r)
+        vm.shot("7-san-sang"); qmp(vm, {"execute": "set_link", "arguments": {"name": "nic0", "up": False}}); click(vm, *r)
         def log():
             c = next(p for p in vm.parts() if p[2] == C[2]); return vm.read("ProgramData/CaiWin/caiwin.log", c[0], c[1])
-        checks["Windows moi don xong"] = bool(until(1500, lambda: "don xong" in log())); time.sleep(20); vm.shot("8-desktop"); vm.power_cut()
+        checks["Windows moi don xong"] = bool(until(1500, lambda: "don xong" in log())); time.sleep(20); vm.shot("8-dang-hoan-thien")
+        checks["sau khi cai"] = bool(until(1200, lambda: "sau-cai xong loi=0" in log())); time.sleep(15); vm.shot("9-xong"); vm.power_cut()
         print(log()); checks["phan vung nhu ban dau"] = vm.parts() == first
     checks["phan vung moi nguyen ven"] = vm.decoy_ok()
 finally: vm.close()

@@ -1,7 +1,9 @@
 //! Phần chuẩn bị cài lại Windows, dùng chung cho dòng lệnh và giao diện.
+pub mod after;
 pub mod drivers;
 pub mod prepare;
 mod stage;
+pub mod store;
 
 /// Chạy chương trình của Windows mà không hiện cửa sổ đen: người dùng có thể tắt nhầm lúc đang chia ổ.
 pub fn hidden(program: &str) -> std::process::Command {

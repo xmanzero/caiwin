@@ -1,5 +1,5 @@
-use crate::{drivers::{self, Keep}, stage::{self, Created}};
-use caiwin_core::{disk::Partition, drive::Drive, job::{AFTER_DIR, Image, JOB_VERSION, Job, Phase, STAGE_DIR, State, TempStage}};
+use crate::{drivers::{self, Keep}, stage::{self, Created}, store};
+use caiwin_core::{catalog::{CHOSEN_FILE, Catalog, PAYLOAD_DIR}, disk::Partition, drive::Drive, job::{AFTER_DIR, Image, JOB_VERSION, Job, Phase, STAGE_DIR, State, TempStage}};
 use caiwin_image::{iso::Iso, wim::Wim};
 use caiwin_winsys::{disk, machine, volume};
 use sha2::{Digest, Sha256};
@@ -28,6 +28,13 @@ pub struct Plan {
     source: Source, index: u32, edition: String, agent: PathBuf, unattend: Option<PathBuf>,
     keep: Keep, extra: Option<PathBuf>,
     need: u64, files: u64, free: u64,
+    /// Phần mềm, tuỳ chỉnh, ứng dụng rác đã chọn ở Tab 3, và dung lượng ước tính của bộ cài.
+    chosen: Catalog, payload: u64,
+}
+
+/// --pick: các mã trong danh mục, cách nhau bằng dấu phẩy.
+fn picked(opt: &Opt) -> Step<Catalog> {
+    match opt.get("pick").filter(|p| !p.is_empty()) { None => Ok(Catalog::default()), Some(p) => store::catalog()?.pick(&p.split(',').collect::<Vec<_>>()) }
 }
 
 fn letter(opt: &Opt, key: &str) -> Step<char> {
@@ -44,18 +51,18 @@ fn file(opt: &Opt, key: &str) -> Step<PathBuf> {
 }
 
 /// Nguồn cài: ISO đang gắn, hoặc các file đã tách sẵn.
-struct Source { image: PathBuf, pe: PathBuf, sdi: PathBuf, _iso: Option<Iso> }
+struct Source { image: PathBuf, pe: PathBuf, sdi: PathBuf, sxs: Option<PathBuf>, _iso: Option<Iso> }
 
 impl Source {
     fn new(opt: &Opt) -> Step<Self> {
-        if !opt.contains_key("iso") { return Ok(Self { image: file(opt, "image")?, pe: file(opt, "pe")?, sdi: file(opt, "sdi")?, _iso: None }); }
+        if !opt.contains_key("iso") { return Ok(Self { image: file(opt, "image")?, pe: file(opt, "pe")?, sdi: file(opt, "sdi")?, sxs: None, _iso: None }); }
         let iso = Iso::open(&file(opt, "iso")?).map_err(|e| format!("gắn ISO: {e}"))?;
         let root = PathBuf::from(&iso.root);
         let image = ["install.wim", "install.esd"].map(|f| root.join("sources").join(f)).into_iter().find(|p| p.is_file())
             .ok_or("ISO không có install.wim hoặc install.esd")?;
         let (pe, sdi) = (root.join("sources\\boot.wim"), root.join("boot\\boot.sdi"));
         if !pe.is_file() || !sdi.is_file() { return Err("ISO thiếu boot.wim hoặc boot.sdi".into()); }
-        Ok(Self { image, pe, sdi, _iso: Some(iso) })
+        Ok(Self { image, pe, sdi, sxs: Some(root.join("sources\\sxs")), _iso: Some(iso) })
     }
 }
 
@@ -66,6 +73,15 @@ pub fn images(opt: &Opt) -> Step<Vec<ImageInfo>> {
     let iso;
     let image = if opt.contains_key("iso") { iso = Source::new(opt)?; iso.image.clone() } else { file(opt, "image")? };
     Wim::open(&image)?.images()
+}
+
+/// Tên các ứng dụng Store kèm sẵn trong một bản Windows, ví dụ Microsoft.BingNews.
+pub fn packages(opt: &Opt, index: u32) -> Step<Vec<String>> {
+    let source = Source::new(opt)?;
+    let mut all: Vec<_> = Wim::open(&source.image)?.list(index, "\\Program Files\\WindowsApps")?.iter().filter_map(|n| n.split_once('_')).map(|(n, _)| n.to_lowercase()).collect();
+    all.sort();
+    all.dedup();
+    Ok(all)
 }
 
 /// Báo bước đang làm và tỉ lệ 0..1. Trả về false để dừng; mọi thứ đã tạo sẽ được dọn.
@@ -135,33 +151,42 @@ impl Plan {
         let need = [&source.image, &source.pe, &source.sdi].into_iter().map(files_size).sum::<u64>() / 10 * 11 + (64 << 20);
         let files = need;
         let need = need + extra.as_deref().map_or(Ok(0), drivers::size)? + drivers::estimate(keep)? / 10 * 11;
+        let chosen = picked(opt)?;
+        let (payload, missing) = store::size(&chosen)?;
+        let need = need + payload;
         let disk = stage_letter.unwrap_or(target_letter);
+        // File phải tải nằm trong kho cạnh chương trình trước, có thể cùng ổ này.
+        let download = if store::dir().is_ok_and(|d| on_drive(&d, disk)) { missing } else { 0 };
         // Thu nhỏ ổ đang chạy Windows thì phải chừa chỗ cho chính nó.
         let need = if stage_letter.is_none() { need + SPARE } else { need };
         let free = volume::free_bytes(&format!("{disk}:\\")).map_err(|e| e.to_string())?;
-        if free < need + if stage_letter.is_none() { 2 * SPARE } else { 0 } { return Err(format!("ổ {disk}: cần {} MB, chỉ trống {} MB", need >> 20, free >> 20)); }
+        if free < need + download + if stage_letter.is_none() { 2 * SPARE } else { 0 } { return Err(format!("ổ {disk}: cần {} MB, chỉ trống {} MB", (need + download) >> 20, free >> 20)); }
         let source_lost = opt.get("iso").or(opt.get("image")).is_some_and(|p| Path::new(p).canonicalize().is_ok_and(|p| on_drive(&p, target_letter)));
-        Ok(Self { target_letter, stage_letter, keep_stage, source_lost, target, efi: efi.clone(), source, index, edition, agent, unattend, keep, extra, need, files, free })
+        Ok(Self { target_letter, stage_letter, keep_stage, source_lost, target, efi: efi.clone(), source, index, edition, agent, unattend, keep, extra, need, files, free, chosen, payload })
     }
 
     /// Mọi bước đều có thể huỷ; hẹn khởi động là bước cuối cùng.
     /// Trả về ký tự ổ chứa vùng tạm.
     pub fn execute(&self, report: Report) -> Step<char> {
+        // Tải trước khi đụng tới ổ đĩa: thiếu mạng thì dừng ở đây, máy còn nguyên.
+        store::ensure(&self.chosen, report)?;
+        let (payload, _) = store::size(&self.chosen)?;
+        let need = self.need - self.payload + payload;
         let Some(letter) = self.stage_letter else {
             // Phân vùng tạm luôn được xoá nếu có bước nào sau đó hỏng.
             others(None)?;
             report("Đang tạo ổ cài đặt", 0.0);
-            let Created { letter, target, stage } = stage::create(&self.target, self.target_letter, self.need.div_ceil(1 << 20))?;
+            let Created { letter, target, stage } = stage::create(&self.target, self.target_letter, need.div_ceil(1 << 20))?;
             report(&format!("Đã tạo vùng tạm {letter}: ({} MB lấy từ ổ {}:)", stage.shrunk_mb, self.target_letter), 0.0);
-            return self.fill(letter, &target, Some(&stage), report).map(|_| letter).map_err(|e| {
+            return self.fill(letter, &target, Some(&stage), payload, report).map(|_| letter).map_err(|e| {
                 match remove_boot(&stage_dir(letter)).and_then(|_| stage::remove(&target.reference, &stage)) { Ok(()) => format!("{e}. Đã trả lại ổ {}: như cũ", self.target_letter), Err(b) => format!("{e}; {b}") }
             });
         };
         others(Some(letter))?;
-        self.fill(letter, &self.target, None, report).map(|_| letter)
+        self.fill(letter, &self.target, None, payload, report).map(|_| letter)
     }
 
-    fn fill(&self, letter: char, target: &Partition, temp: Option<&TempStage>, report: Report) -> Step {
+    fn fill(&self, letter: char, target: &Partition, temp: Option<&TempStage>, payload: u64, report: Report) -> Step {
         let dir = stage_dir(letter);
         fs::create_dir_all(&dir).map_err(|e| format!("tạo vùng tạm: {e}"))?;
         remove_boot(&dir)?;
@@ -173,7 +198,7 @@ impl Plan {
 
         // Driver trước: dung lượng của chúng chỉ biết được sau khi xuất.
         let mut sets = Vec::new();
-        for old in [drivers::BACKUP, drivers::EXTRA] { drivers::clean(&dir.join(old))?; }
+        for old in [drivers::BACKUP, drivers::EXTRA, PAYLOAD_DIR] { drivers::clean(&dir.join(old))?; }
         if self.keep != Keep::None {
             if !report("Đang sao lưu driver", 0.0) { return Err(STOPPED.into()); }
             let count = drivers::backup(&dir.join(drivers::BACKUP), self.keep)?;
@@ -185,7 +210,8 @@ impl Plan {
             sets.push(drivers::EXTRA.to_string());
         }
         let free = volume::free_bytes(&format!("{letter}:\\")).map_err(|e| e.to_string())?;
-        if free < self.files { return Err(format!("sau khi sao lưu driver, ổ {letter}: cần {} MB, chỉ trống {} MB", self.files >> 20, free >> 20)); }
+        let files = self.files + payload;
+        if free < files { return Err(format!("sau khi sao lưu driver, ổ {letter}: cần {} MB, chỉ trống {} MB", files >> 20, free >> 20)); }
 
         let sha256 = copy_with(&self.source.image, &dir.join("install.wim"), &|r| report("Đang chép file cài", r))?;
         let boot = dir.join("boot.wim");
@@ -205,12 +231,21 @@ impl Plan {
         copy(&bundled("caiwin-cli.exe")?, &dir.join("caiwin-cli.exe"))?;
         copy(&bundled("libwim-15.dll")?, &dir.join("libwim-15.dll"))?;
 
+        let mut carry = Vec::new();
+        remove(&dir.join(CHOSEN_FILE))?;
+        if !self.chosen.is_empty() {
+            store::copy(&self.chosen, &dir.join(PAYLOAD_DIR), self.source.sxs.as_deref(), report)?;
+            copy(&bundled("caiwin.exe")?, &dir.join("caiwin.exe"))?;
+            write(&dir.join(CHOSEN_FILE), &serde_json::to_vec_pretty(&self.chosen).map_err(|e| e.to_string())?)?;
+            carry = ["caiwin.exe", CHOSEN_FILE, PAYLOAD_DIR].map(String::from).to_vec();
+        }
+
         let entry = add_boot(&dir, letter)?;
         let id = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos().to_string();
         let job = Job {
             version: JOB_VERSION, id, target: target.reference.clone(), efi: self.efi.reference.clone(),
             image: Image { file: "install.wim".into(), index: self.index, sha256 },
-            unattend: self.unattend.as_ref().map(|_| "unattend.xml".into()), drivers: sets, temp_stage: temp.filter(|_| !self.keep_stage).cloned(), pe_boot_entry: Some(entry.clone()),
+            unattend: self.unattend.as_ref().map(|_| "unattend.xml".into()), drivers: sets, carry, temp_stage: temp.filter(|_| !self.keep_stage).cloned(), pe_boot_entry: Some(entry.clone()),
         };
         let text = serde_json::to_string_pretty(&job).map_err(|e| e.to_string())?;
         Job::parse(&text)?;
@@ -225,6 +260,7 @@ impl Plan {
     pub fn need(&self) -> u64 { self.need }
     pub fn edition(&self) -> &str { &self.edition }
     pub fn target_size(&self) -> u64 { self.target.reference.size }
+    pub fn chosen(&self) -> &Catalog { &self.chosen }
     pub fn source_lost(&self) -> bool { self.source_lost }
 }
 
@@ -233,7 +269,7 @@ pub fn need(opt: &Opt) -> Step<u64> {
     let source = Source::new(opt)?;
     let files = [&source.image, &source.pe, &source.sdi].into_iter().map(|p| fs::metadata(p).map_or(0, |m| m.len())).sum::<u64>();
     let extra = opt.get("driver-dir").map_or(Ok(0), |d| drivers::size(Path::new(d)))?;
-    Ok(files / 10 * 11 + (64 << 20) + extra + drivers::estimate(Keep::parse(opt.get("drivers").map_or("all", String::as_str))?)? / 10 * 11)
+    Ok(files / 10 * 11 + (64 << 20) + extra + drivers::estimate(Keep::parse(opt.get("drivers").map_or("all", String::as_str))?)? / 10 * 11 + store::size(&picked(opt)?)?.0)
 }
 
 impl fmt::Display for Plan {
@@ -244,6 +280,7 @@ impl fmt::Display for Plan {
         writeln!(f, "File cài: {} (bản số {}: {})", self.source.image.display(), self.index, self.edition)?;
         if self.source_lost { writeln!(f, "CHÚ Ý: file bộ cài đang nằm trên ổ {}:, file này sẽ mất sau khi cài", self.target_letter)?; }
         writeln!(f, "Driver: {}{}", self.keep.label(), self.extra.as_ref().map(|d| format!(", thêm {}", d.display())).unwrap_or_default())?;
+        if !self.chosen.is_empty() { writeln!(f, "Sau khi cài: {} phần mềm, {} tuỳ chỉnh, gỡ {} ứng dụng", self.chosen.apps.len() + self.chosen.office.len(), self.chosen.tweaks.len(), self.chosen.bloat.len())?; }
         match self.stage_letter {
             Some(l) => write!(f, "Vùng tạm: {} (cần {:.1} GB, trống {:.1} GB)", stage_dir(l).display(), gb(self.need), gb(self.free)),
             None => write!(f, "Tạo ổ cài đặt: lấy {:.1} GB của ổ {}: (trống {:.1} GB), cài xong {}", gb(self.need), self.target_letter, gb(self.free), if self.keep_stage { "giữ lại" } else { "tự trả lại" }),
@@ -349,7 +386,9 @@ fn write(p: &Path, data: &[u8]) -> Step {
 }
 
 /// Chép và trả về SHA-256 của dữ liệu đã đọc. Nguồn đã là đích thì chỉ tính hash.
-fn copy(from: &Path, to: &Path) -> Step<String> { copy_with(from, to, &|_| true) }
+pub fn copy(from: &Path, to: &Path) -> Step<String> { copy_with(from, to, &|_| true) }
+
+pub fn hash(file: &Path) -> Step<String> { copy(file, file) }
 
 fn copy_with(from: &Path, to: &Path, report: &dyn Fn(f32) -> bool) -> Step<String> {
     let err = |e: std::io::Error| format!("chép {}: {e}", from.display());

@@ -82,3 +82,42 @@ pub fn has_oem_key() -> bool {
     let table = u32::from_le_bytes(*b"MSDM");
     unsafe { windows_sys::Win32::System::SystemInformation::GetSystemFirmwareTable(u32::from_be_bytes(*b"ACPI"), table, null_mut(), 0) > 0 }
 }
+
+/// Số build của Windows đang chạy, ví dụ 22631.
+pub fn build() -> u32 { reg_text(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").and_then(|v| v.parse().ok()).unwrap_or(0) }
+
+pub fn has_netfx3() -> bool { reg_dword(r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v3.5", "Install") == Some(1) }
+
+/// Các bản Office kiểu Click-to-Run đã cài, cách nhau bằng dấu phẩy.
+pub fn office_products() -> String { reg_text(r"SOFTWARE\Microsoft\Office\ClickToRun\Configuration", "ProductReleaseIds").unwrap_or_default() }
+
+/// Tên trong "Ứng dụng đã cài": cả máy (64 và 32 bit) và riêng người dùng này.
+pub fn installed_programs() -> Vec<String> {
+    const KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+    let mut out = Vec::new();
+    for (root, view) in [(HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY), (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY), (HKEY_CURRENT_USER, 0)] {
+        let mut key: HKEY = null_mut();
+        if unsafe { RegOpenKeyExW(root, wide(KEY).as_ptr(), 0, KEY_READ | view, &mut key) } != 0 { continue; }
+        for i in 0.. {
+            let (mut name, mut len) = ([0u16; 256], 256u32);
+            if unsafe { RegEnumKeyExW(key, i, name.as_mut_ptr(), &mut len, null_mut(), null_mut(), null_mut(), null_mut()) } != 0 { break; }
+            let (mut buf, mut size) = ([0u16; 512], 1024u32);
+            if unsafe { RegGetValueW(key, name.as_ptr(), wide("DisplayName").as_ptr(), RRF_RT_REG_SZ, null_mut(), buf.as_mut_ptr().cast(), &mut size) } == 0 {
+                out.push(String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(512)]));
+            }
+        }
+        unsafe { RegCloseKey(key) };
+    }
+    out
+}
+
+/// Giữ máy không ngủ cho tới khi giá trị này bị huỷ.
+pub struct Awake;
+pub fn stay_awake() -> Awake {
+    use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
+    unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) };
+    Awake
+}
+impl Drop for Awake {
+    fn drop(&mut self) { unsafe { windows_sys::Win32::System::Power::SetThreadExecutionState(windows_sys::Win32::System::Power::ES_CONTINUOUS) }; }
+}

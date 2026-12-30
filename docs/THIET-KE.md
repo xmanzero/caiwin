@@ -280,5 +280,45 @@ Chưa thử trên máy thật, chưa thử MBR và C: bật BitLocker.
 - `caiwin.exe` (Slint) gọi thư viện `caiwin_setup`, cùng code với `caiwin-cli`. Mọi việc chậm chạy ở một luồng riêng. Chương trình đòi quyền quản trị khi mở.
 - Cần nằm cùng thư mục: `caiwin.exe`, `caiwin-cli.exe`, `pe-agent.exe`, `libwim-15.dll`.
 - Lệnh hệ thống phải chạy ẩn (`caiwin_setup::hidden`): cửa sổ `diskpart` hiện ra thì người dùng có thể tắt nhầm lúc đang chia ổ.
-- Tab 2 và Tab 3 mới là dữ liệu mẫu. Chưa có: lưu cấu hình mẫu, chọn WIM/ESD rời.
+- Tab 2 mới là dữ liệu mẫu. Chưa có: lưu cấu hình mẫu, chọn WIM/ESD rời.
 - Đạt: máy ảo, bấm chuột thật từ mở chương trình tới Windows mới, kiểu tạo ổ cài đặt (`tools/vm/test-giao-dien.py`). Trên máy thật mới mở xem, chưa bấm cài.
+
+## 15. Tab 3: Sau khi cài (30/12/2026)
+
+**Nguồn phần mềm (chủ dự án quyết định 30/12/2026): kết hợp.** File có trong thư mục `kho` cạnh `caiwin.exe` thì dùng, thiếu thì tải từ link chính hãng rồi giữ lại trong `kho` cho lần sau.
+
+Khác với mục 7: mọi việc chạy trong Windows mới ở lần đăng nhập đầu, không sửa offline trong WinPE. Một chỗ làm, một chỗ báo lỗi, và áp dụng được cho cả Windows đang chạy (`caiwin-cli apply`).
+
+1. Windows cũ: tải phần thiếu **trước khi đụng tới ổ đĩa**. Không tải được thì dừng, máy còn nguyên. Sau đó chép vào `CaiWin.tmp\phan-mem`.
+2. WinPE chép `caiwin.exe`, `sau-cai.json`, `phan-mem` vào `C:\ProgramData\CaiWin` (`Job.carry`). Chép lỗi chỉ ghi nhật ký.
+3. Lần đăng nhập đầu: `finish` dọn vùng tạm, rồi `caiwin.exe sau-cai` hiện cửa sổ tiến độ: tuỳ chỉnh → gỡ ứng dụng rác → phần mềm → Office. Không cần mạng.
+4. Mỗi mục độc lập, lỗi thì ghi lại và làm tiếp mục khác. Kết quả ở `ket-qua.json`; tác vụ `CaiWinSauCai` chạy tiếp ở lần đăng nhập sau nếu mất điện. Không có lỗi thì xoá bộ cài.
+
+### Danh mục (`configs/danh-muc.json`)
+
+- Đã nằm sẵn trong chương trình. Đặt file `danh-muc.json` cạnh `caiwin.exe` để thay: thêm phần mềm không cần build lại.
+- Mỗi phần mềm: `id`, `name`, `note`, `file` (tên trong `kho`), `url`, `mb`, `signer` hoặc `sha256`, `install`, `installed` (phần đầu tên trong "Ứng dụng đã cài", dùng để kiểm tra), `recommend`.
+- `install`: `{"exe": "tham số"}`, `{"msi": ""}`, `{"zip": {"exe": "...", "startup": true}}`, `"netfx3"`.
+- File **tải về** phải đúng nhà phát hành (`signer`) hoặc khớp `sha256`. File người dùng tự chép vào `kho` thì không kiểm.
+- Link có số phiên bản (Zalo, WinRAR, 7-Zip, Foxit, VLC, K-Lite, Notepad++, Everything, CrystalDiskInfo, UniKey, EVKey) sẽ cũ dần, phải cập nhật danh mục.
+
+Office dùng Office Deployment Tool, tải trọn bộ vào `kho\office-*`. Không kèm crack, `AUTOACTIVATE=0`.
+
+Bỏ khỏi danh sách trong ảnh mẫu: tắt Defender (Windows 11 chặn, và làm phần mềm diệt virus nghi caiwin), Internet Explorer và Cortana (Windows 11 không còn), Group Policy cho bản Home (chưa có máy Home để thử), .NET 4.8 (Windows 10 22H2 và 11 có sẵn).
+
+Bài học:
+- Tắt Explorer bằng `taskkill` thì Windows không tự mở lại: màn hình đen. Phải tự mở `explorer.exe`.
+- `curl` của Windows báo lỗi khi máy chủ thu hồi chứng chỉ không trả lời (gặp ở voidtools.com): cần `--ssl-revoke-best-effort`. An toàn vì file được kiểm lại sau khi tải.
+- `OneDriveSetup /uninstall` có thể trả mã lỗi dù đã gỡ: xét bằng file `OneDrive.exe` còn hay không.
+- Danh sách mục đã xong (`ket-qua.json`) phải ghi xuống đĩa rồi mới đổi tên; không thì mất điện là làm lại từ đầu.
+
+Máy ảo Windows 11 23H2, 30/12/2026:
+
+| Thử | Kết quả |
+|---|---|
+| 24 phần mềm tải từ mạng, 22 tuỳ chỉnh, gỡ ứng dụng rác | Đạt |
+| Office LTSC 2024 | Đạt, tải 3,6 GB |
+| Bấm chuột từ đầu tới cuối, Windows mới không có mạng, 8 phần mềm gồm .NET 3.5 | Đạt |
+| Rút điện giữa lúc cài phần mềm | Đạt: đăng nhập lại thì làm tiếp |
+
+Chưa thử: các bản Office khác, Windows 10, máy thật.

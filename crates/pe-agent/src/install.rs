@@ -102,6 +102,11 @@ fn steps(stage: &Stage, progress: Progress, committed: &mut bool) -> Step {
     for f in ["caiwin-cli.exe", "job.json", "bcd-ids.txt"] {
         if stage.dir.join(f).exists() { fs::copy(stage.dir.join(f), format!("{after}\\{f}")).map_err(|e| format!("chép {f}: {e}"))?; }
     }
+    // Phần mềm và tuỳ chỉnh: thiếu cũng không được làm hỏng lần cài.
+    for name in &job.carry {
+        progress("Đang chép phần mềm", 1.0);
+        if let Err(e) = copy_tree(&stage.dir.join(name), &Path::new(&after).join(name)) { stage.log(&format!("mang-loi {name}: {e}")); }
+    }
     progress("Đang tạo khởi động", 1.0);
     exec(stage, "bcdboot.exe", &[&format!("{root}Windows"), "/s", efi_root.trim_end_matches('\\'), "/f", "UEFI"])?;
     // Windows mới phải nằm trên đĩa trước khi ghi nhận là đã cài.
@@ -111,6 +116,13 @@ fn steps(stage: &Stage, progress: Progress, committed: &mut bool) -> Step {
     state.phase = Phase::Installed;
     stage.save(&state)?;
     finish_boot(stage, &job, &efi.volume, &efi_root)
+}
+
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !from.is_dir() { return fs::copy(from, to).map(|_| ()); }
+    fs::create_dir_all(to)?;
+    for e in fs::read_dir(from)? { let e = e?; copy_tree(&e.path(), &to.join(e.file_name()))?; }
+    Ok(())
 }
 
 fn flush(volume: &str, what: &str) -> Step { volume::flush(volume).map_err(|e| format!("ghi {what} xuống đĩa: {e}")) }

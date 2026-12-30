@@ -9,8 +9,13 @@
 //!                    trừ khi có --keep-stage yes
 //!       caiwin-cli drives --target C   các ổ có thể chứa file cài, kèm lý do nếu không dùng được
 //!       caiwin-cli cancel --stage D
+//!       --pick MA,MA,...   phần mềm, tuỳ chỉnh, ứng dụng rác trong danh-muc.json, làm ngay sau khi cài Windows
+//!       caiwin-cli list                 các mã có trong danh mục, và file nào đã có trong kho
+//!       caiwin-cli download --pick ...  tải trước vào kho
+//!       caiwin-cli apply --pick ...     làm ngay trên Windows đang chạy, không cài lại
+//!       caiwin-cli sau-cai   (chạy từ ProgramData\CaiWin, trong Windows mới)
 //!       caiwin-cli finish   (chạy từ ProgramData\CaiWin, trong Windows mới)
-use caiwin_setup::prepare;
+use caiwin_setup::{after, prepare, store};
 use std::{cell::RefCell, collections::HashMap, process::ExitCode};
 
 fn run() -> Result<(), String> {
@@ -33,9 +38,28 @@ fn run() -> Result<(), String> {
         "drives" => prepare::drives(&opt).map(|all| for d in all {
             println!("{}:  trống {:.1} GB  {}", d.letter, d.free as f64 / (1u64 << 30) as f64, d.problem(0).unwrap_or("dùng được".into()));
         }),
+        "list" => { let (c, kho) = (store::catalog()?, store::dir()?);
+            for a in &c.apps { println!("{:<16} {}{}", a.id, a.name, if store::has_app(&kho, a) { "  (có trong kho)" } else { "" }); }
+            for o in &c.office { println!("{:<16} {}{}", o.id, o.name, if store::has_office(&kho, o) { "  (có trong kho)" } else { "" }); }
+            for (id, name) in c.tweaks.iter().map(|t| (&t.id, &t.name)).chain(c.bloat.iter().map(|b| (&b.id, &b.name))) { println!("{id:<16} {name}"); }
+            Ok(()) }
+        "download" | "apply" => { let c = store::catalog()?.pick(&opt.get("pick").ok_or("thiếu --pick")?.split(',').collect::<Vec<_>>())?;
+            let last = RefCell::new(String::new());
+            store::ensure(&c, &|step, _| { if *last.borrow() != step { println!("{step}"); step.clone_into(&mut last.borrow_mut()); } true })?;
+            if action == "download" { return Ok(()); }
+            let rows = after::rows(&c);
+            let kho = store::dir()?;
+            let work = std::env::temp_dir().join("caiwin-apply");
+            let _ = std::fs::remove_dir_all(&work); // kết quả lần trước không được làm bỏ qua mục nào
+            std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+            let out = after::apply(&c, &kho, &work, &|i, s| println!("{}: {s:?}", rows[i].name));
+            println!("Lỗi: {}. Cần khởi động lại: {}", out.failed, out.reboot);
+            Ok(()) }
+        "sau-cai" => { let (_, c) = after::chosen()?; let rows = after::rows(&c);
+            after::resume(&|i, s| println!("{}: {s:?}", rows[i].name)).map(|_| ()) }
         "finish" => prepare::finish(),
         "cancel" => prepare::cancel(&opt).map(|m| println!("{m}")),
-        _ => Err("lệnh phải là info, drives, plan, prepare, cancel hoặc finish".into()),
+        _ => Err("lệnh phải là info, drives, list, plan, prepare, cancel, download, apply, sau-cai hoặc finish".into()),
     }
 }
 

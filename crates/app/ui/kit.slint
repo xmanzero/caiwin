@@ -43,6 +43,7 @@ export component Pick inherits Rectangle {
     in property <string> text;
     in property <string> detail;
     in property <string> reason;
+    in property <bool> risk;
     in property <bool> round;
     in property <bool> on;
     callback clicked();
@@ -62,7 +63,7 @@ export component Pick inherits Rectangle {
         VerticalLayout {
             padding-top: 2px; spacing: 1px; alignment: start;
             Text { text: root.text; font-size: 14px; color: root.reason != "" ? #8593a3 : C.ink; overflow: elide; }
-            if root.detail != "" && root.reason == "": Text { text: root.detail; font-size: 12px; color: C.soft; wrap: word-wrap; }
+            if root.detail != "" && root.reason == "": Text { text: root.detail; font-size: 12px; color: root.risk ? C.amber : C.soft; wrap: word-wrap; }
             if root.reason != "": Text { text: "Không dùng được: " + root.reason; font-size: 12px; color: C.amber; wrap: word-wrap; }
         }
     }

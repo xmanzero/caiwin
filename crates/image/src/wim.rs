@@ -9,12 +9,16 @@ type Handle = *mut c_void;
 #[repr(C)] #[derive(Default)]
 struct WimInfo { guid: [u8; 16], image_count: u32, boot_index: u32, version: u32, chunk: u32, part: u16, parts: u16, compression: i32, bytes: u64, flags: u32, reserved: [u32; 9] }
 
+/// Phần đầu của struct wimlib_dir_entry.
+#[repr(C)] struct Entry { name: *const u16 }
+
 struct Api {
     open: unsafe extern "C" fn(*const u16, i32, *mut Handle) -> i32,
     info: unsafe extern "C" fn(Handle, *mut WimInfo) -> i32,
     property: unsafe extern "C" fn(Handle, i32, *const u16) -> *const u16,
     add_tree: unsafe extern "C" fn(Handle, i32, *const u16, *const u16, i32) -> i32,
     overwrite: unsafe extern "C" fn(Handle, i32, u32) -> i32,
+    iterate: unsafe extern "C" fn(Handle, i32, *const u16, i32, unsafe extern "C" fn(*const Entry, *mut c_void) -> i32, *mut c_void) -> i32,
     error: unsafe extern "C" fn(i32) -> *const u16,
     free: unsafe extern "C" fn(Handle),
 }
@@ -31,7 +35,7 @@ fn load() -> Result<Api, String> {
     if module.is_null() { return Err(format!("không nạp được {}: {}", dll.display(), std::io::Error::last_os_error())); }
     macro_rules! get { ($n:literal) => { unsafe { std::mem::transmute(GetProcAddress(module, $n.as_ptr().cast()).ok_or("libwim-15.dll sai phiên bản")?) } } }
     Ok(Api { open: get!(c"wimlib_open_wim"), info: get!(c"wimlib_get_wim_info"), property: get!(c"wimlib_get_image_property"),
-        add_tree: get!(c"wimlib_add_tree"), overwrite: get!(c"wimlib_overwrite"), error: get!(c"wimlib_get_error_string"), free: get!(c"wimlib_free") })
+        add_tree: get!(c"wimlib_add_tree"), overwrite: get!(c"wimlib_overwrite"), iterate: get!(c"wimlib_iterate_dir_tree"), error: get!(c"wimlib_get_error_string"), free: get!(c"wimlib_free") })
 }
 
 fn api() -> Result<&'static Api, String> {
@@ -71,6 +75,19 @@ impl Wim {
             index: i, name: self.prop(i, "NAME"), build: self.prop(i, "WINDOWS/VERSION/BUILD"),
             arch: self.prop(i, "WINDOWS/ARCH"), bytes: self.prop(i, "TOTALBYTES").parse().unwrap_or(0),
         }).collect())
+    }
+
+    /// Tên các mục nằm ngay trong một thư mục của image.
+    pub fn list(&self, image: u32, dir: &str) -> Result<Vec<String>, String> {
+        unsafe extern "C" fn add(e: *const Entry, out: *mut c_void) -> i32 {
+            let out = unsafe { &mut *out.cast::<Vec<String>>() };
+            out.extend(text(unsafe { (*e).name }));
+            0
+        }
+        const CHILDREN: i32 = 2;
+        let mut out: Vec<String> = Vec::new();
+        self.check(unsafe { (self.api.iterate)(self.handle, image as i32, wide(dir).as_ptr(), CHILDREN, add, (&raw mut out).cast()) }, &format!("đọc {dir} trong bộ cài"))?;
+        Ok(out)
     }
 
     /// Chép các file hoặc cả thư mục vào image khởi động của boot.wim, thay file cũ nếu có.

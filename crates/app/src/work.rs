@@ -1,9 +1,9 @@
 //! Luồng làm việc: đọc máy, kiểm tra lựa chọn, chuẩn bị cài.
-use crate::{DiskRow, DriveRow, MainWindow, PartRow, S};
-use caiwin_core::unattend::{FINISH, Unattend, check_names};
-use caiwin_setup::{drivers::{self, Keep}, prepare::{self, Opt, Plan}};
+use crate::{DiskRow, DriveRow, Item, MainWindow, PartRow, S};
+use caiwin_core::unattend::{AFTER, FINISH, Unattend, check_names};
+use caiwin_setup::{drivers::{self, Keep}, prepare::{self, Opt, Plan}, store};
 use caiwin_winsys::{disk, machine, volume};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use std::{path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc::Receiver}};
 
 #[derive(Clone)]
@@ -11,14 +11,17 @@ pub struct Choice {
     pub iso: String, pub edition: u32, pub target: String, pub stage: String, pub keep: bool,
     pub drivers: String, pub driver_dir: String,
     pub pc: String, pub user: String, pub password: String, pub no_encrypt: bool,
+    /// Các mã đã chọn ở Tab 3.
+    pub pick: String,
 }
 
-pub enum Task { Machine(Choice), Open(Choice), Check(Choice), Prepare(Choice), Cancel, Reboot, Quit }
+pub enum Task { Machine(Choice), Open(Choice), Check(Choice), Prepare(Choice), Download(Choice), Cancel, Reboot, Quit }
 
 impl Choice {
     fn options(&self) -> Opt {
         let mut o: Opt = [("iso", &self.iso), ("target", &self.target), ("stage", &self.stage), ("drivers", &self.drivers)].map(|(k, v)| (k.to_owned(), v.clone())).into();
         o.insert("index".into(), self.edition.to_string());
+        o.insert("pick".into(), self.pick.clone());
         if !self.driver_dir.is_empty() { o.insert("driver-dir".into(), self.driver_dir.clone()); }
         if self.keep && self.stage == "new" { o.insert("keep-stage".into(), "yes".into()); }
         o
@@ -31,7 +34,8 @@ fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> { ModelRc::new(VecModel::f
 /// Sửa giao diện từ luồng này.
 fn show(ui: &Weak<MainWindow>, f: impl FnOnce(S<'_>) + Send + 'static) { let _ = ui.upgrade_in_event_loop(move |ui| f(ui.global::<S>())); }
 
-fn fail(ui: &Weak<MainWindow>, message: String) { show(ui, move |s| { s.set_message(message.into()); s.set_dialog("error".into()); }); }
+fn fail(ui: &Weak<MainWindow>, message: String) { fail_as(ui, "Chưa cài được", message); }
+fn fail_as(ui: &Weak<MainWindow>, title: &str, message: String) { let title = title.to_owned(); show(ui, move |s| { s.set_title(title.into()); s.set_message(message.into()); s.set_dialog("error".into()); }); }
 
 pub fn run(tasks: Receiver<Task>, ui: Weak<MainWindow>, stop: Arc<AtomicBool>) {
     while let Ok(mut task) = tasks.recv() {
@@ -39,20 +43,80 @@ pub fn run(tasks: Receiver<Task>, ui: Weak<MainWindow>, stop: Arc<AtomicBool>) {
         if matches!(task, Task::Check(_)) { while let Ok(next) = tasks.try_recv() { let last = !matches!(next, Task::Check(_)); task = next; if last { break; } } }
         match task {
             Task::Quit => return,
-            Task::Machine(c) => { describe(&ui); if c.iso.is_empty() { check(&ui, c) } else { open(&ui, c) } }
+            Task::Machine(mut c) => { catalog(&ui, &mut c); describe(&ui); if c.iso.is_empty() { check(&ui, c) } else { open(&ui, c) } }
             Task::Open(c) => open(&ui, c),
             Task::Check(c) => check(&ui, c),
             Task::Prepare(c) => match start(&ui, &c, &stop) {
                 Ok(letter) => ready(&ui, letter),
                 Err(e) => { fail(&ui, e); check(&ui, c); }
             },
+            Task::Download(c) => {
+                let result = store::catalog().and_then(|all| all.pick(&c.pick.split(',').filter(|p| !p.is_empty()).collect::<Vec<_>>())).and_then(|p| store::ensure(&p, &|step, ratio| progress(&ui, &stop, step, ratio)));
+                match result {
+                    Ok(()) => show(&ui, |s| { s.set_title("Đã tải xong".into()); s.set_message("Mọi phần mềm đã chọn đều có trong kho, lần sau không phải tải lại.".into()); s.set_dialog("info".into()); }),
+                    Err(e) => fail_as(&ui, "Chưa tải được hết", e),
+                }
+                check(&ui, c);
+            }
             Task::Cancel => match prepare::pending().ok_or("không còn lần cài nào đang chờ".to_string()).and_then(|l| prepare::cancel(&[("stage".to_owned(), l.to_string())].into())) {
-                Ok(m) => show(&ui, move |s| { s.set_message(m.into()); s.set_dialog("info".into()); s.invoke_changed(); }),
+                Ok(m) => show(&ui, move |s| { s.set_title("Đã huỷ".into()); s.set_message(m.into()); s.set_dialog("info".into()); s.invoke_changed(); }),
                 Err(e) => fail(&ui, format!("Không huỷ được: {e}")),
             },
             Task::Reboot => if !caiwin_setup::hidden("shutdown.exe").args(["/r", "/t", "0"]).status().is_ok_and(|s| s.success()) { fail(&ui, "Không khởi động lại được. Hãy tự khởi động lại máy, quá trình cài sẽ bắt đầu.".into()); },
         }
     }
+}
+
+fn progress(ui: &Weak<MainWindow>, stop: &AtomicBool, step: &str, ratio: f32) -> bool {
+    let step = step.to_owned();
+    show(ui, move |s| { s.set_step(step.into()); s.set_ratio(ratio); });
+    !stop.load(Ordering::Relaxed)
+}
+
+/// Nạp danh mục cho Tab 3, đánh dấu sẵn các mục khuyên dùng.
+fn catalog(ui: &Weak<MainWindow>, c: &mut Choice) {
+    let all = match store::catalog() { Ok(a) => a, Err(e) => { fail_as(ui, "Danh mục phần mềm có lỗi", format!("{e}. Phần \"Sau khi cài\" tạm thời không dùng được.")); return; } };
+    let item = |id: &str, name: &str, note: String, recommend, risk| Item { id: id.into(), name: name.into(), note: note.into(), on: recommend, recommend, risk };
+    let apps: Vec<_> = all.apps.iter().map(|a| item(&a.id, &a.name, a.note.clone(), a.recommend, false)).collect();
+    let tweaks: Vec<_> = all.tweaks.iter().map(|t| item(&t.id, &t.name, t.note.clone(), t.recommend, t.risk)).collect();
+    let bloat: Vec<_> = all.bloat.iter().map(|b| item(&b.id, &b.name, b.note.clone(), b.recommend, false)).collect();
+    let mut offices = vec![item("", "Không cài", String::new(), false, false)];
+    offices.extend(all.office.iter().map(|o| item(&o.id, &o.name, o.note.clone(), false, false)));
+    c.pick = apps.iter().chain(&tweaks).chain(&bloat).filter(|i| i.on).map(|i| i.id.as_str()).collect::<Vec<_>>().join(",");
+    show(ui, move |s| { s.set_apps(model(apps)); s.set_tweaks(model(tweaks)); s.set_bloat(model(bloat)); s.set_offices(model(offices)); });
+}
+
+/// Ghi dưới từng phần mềm: có sẵn trong kho hay phải tải bao nhiêu. Tính lại câu tổng kết.
+fn count(ui: &Weak<MainWindow>, c: &Choice) {
+    let (Ok(all), Ok(kho)) = (store::catalog(), store::dir()) else { return };
+    let Ok(picked) = all.pick(&c.pick.split(',').filter(|p| !p.is_empty()).collect::<Vec<_>>()) else { return };
+    let missing = store::size(&picked).map_or(0, |s| s.1);
+    let where_from = |has: bool, mb: u32| if has { "có sẵn trong kho".to_string() } else { format!("tải {mb} MB") };
+    let notes: Vec<String> = all.apps.iter().map(|a| if a.url.is_none() { a.note.clone() } else { format!("{}, {}", a.note, where_from(store::has_app(&kho, a), a.mb)) }).collect();
+    let offices: Vec<String> = all.office.iter().map(|o| format!("{}. {}", o.note, if store::has_office(&kho, o) { "Có sẵn trong kho".into() } else { format!("Tải khoảng {}", gb(u64::from(o.mb) << 20)) })).collect();
+    let (a, t, b) = (picked.apps.len() + picked.office.len(), picked.tweaks.len(), picked.bloat.len());
+    let summary = if missing > 0 { format!("Phải tải {}", if missing < 1 << 30 { format!("{} MB", missing >> 20) } else { gb(missing) }) } else { String::new() };
+    show(ui, move |s| {
+        for (n, note) in notes.into_iter().enumerate() { if let Some(mut i) = s.get_apps().row_data(n) { i.note = note.into(); s.get_apps().set_row_data(n, i); } }
+        for (n, note) in offices.into_iter().enumerate() { if let Some(mut i) = s.get_offices().row_data(n + 1) { i.note = note.into(); s.get_offices().set_row_data(n + 1, i); } }
+        s.set_app_count(format!("Đã chọn {a}").into()); s.set_tweak_count(format!("Đã chọn {t}").into()); s.set_bloat_count(format!("Đã chọn {b}").into());
+        s.set_after_summary(summary.into()); s.set_missing(missing > 0);
+    });
+}
+
+/// Ứng dụng rác không có trong bộ cài thì bỏ chọn và nói rõ. Vẫn chọn lại được, vì Windows có thể tự tải về sau.
+fn scan(ui: &Weak<MainWindow>, c: &mut Choice) {
+    let (Ok(have), Ok(all)) = (prepare::packages(&c.options(), c.edition), store::catalog()) else { return };
+    let inside: Vec<bool> = all.bloat.iter().map(|b| b.packages.iter().any(|p| have.contains(&p.to_lowercase())) || !b.steps.is_empty()).collect();
+    let gone: Vec<&str> = all.bloat.iter().zip(&inside).filter(|(_, i)| !**i).map(|(b, _)| b.id.as_str()).collect();
+    c.pick = c.pick.split(',').filter(|p| !gone.contains(p)).collect::<Vec<_>>().join(",");
+    let notes: Vec<String> = all.bloat.iter().map(|b| b.note.clone()).collect();
+    show(ui, move |s| for (n, (inside, note)) in inside.into_iter().zip(notes).enumerate() {
+        let Some(mut i) = s.get_bloat().row_data(n) else { continue };
+        if !inside { i.on = false; }
+        i.note = if inside { note } else { "Không có trong bộ cài này".into() }.into();
+        s.get_bloat().set_row_data(n, i);
+    });
 }
 
 fn ready(ui: &Weak<MainWindow>, letter: char) {
@@ -86,6 +150,7 @@ fn open(ui: &Weak<MainWindow>, mut c: Choice) {
             c.edition = first as u32 + 1;
             let names: Vec<SharedString> = all.iter().map(|i| format!("{} (build {})", i.name, i.build).into()).collect();
             show(ui, move |s| { s.set_editions(model(names)); s.set_edition(first as i32); });
+            scan(ui, &mut c);
             check(ui, c);
         }
         Err(e) => show(ui, move |s| { s.set_editions(model(vec![])); s.set_busy(false); s.set_problem(format!("Không đọc được bộ cài: {e}").into()); }),
@@ -114,6 +179,7 @@ fn disks(target: char) -> Vec<DiskRow> {
 
 /// Đọc lại máy và nói rõ vì sao chưa cài được.
 fn check(ui: &Weak<MainWindow>, mut c: Choice) {
+    count(ui, &c);
     let target = c.target.chars().next().unwrap_or('C');
     let mut opt = c.options();
     let need = if c.iso.is_empty() { Ok(0) } else { prepare::need(&opt) };
@@ -158,22 +224,20 @@ fn check(ui: &Weak<MainWindow>, mut c: Choice) {
 fn summary(c: &Choice, p: &Plan) -> String {
     let store = if c.stage == "new" { format!("Tạo ổ cài đặt {} lấy từ ổ {}:, cài xong {}.", gb(p.need()), c.target, if c.keep { "giữ lại" } else { "tự trả lại" }) }
         else { format!("File cài để tạm ở ổ {}:, dữ liệu trên ổ này giữ nguyên.", c.stage) };
+    let (a, t, b) = (p.chosen().apps.len() + p.chosen().office.len(), p.chosen().tweaks.len(), p.chosen().bloat.len());
+    let after = if a + t + b == 0 { "không làm gì thêm".into() } else { format!("{a} phần mềm, {t} tuỳ chỉnh, gỡ {b} ứng dụng") };
     let drivers = match c.drivers.as_str() { "all" => "nạp lại tất cả driver của máy", "storage" => "chỉ nạp driver ổ cứng", _ => "không nạp driver của máy" };
-    format!("Mọi thứ trên ổ {}: ({}) sẽ mất, gồm Desktop, Documents, Downloads và phần mềm đã cài.\n\nCài: {}\nTừ file: {}\nDriver: {drivers}\n{store}", c.target, gb(p.target_size()), p.edition(), c.iso)
+    format!("Mọi thứ trên ổ {}: ({}) sẽ mất, gồm Desktop, Documents, Downloads và phần mềm đã cài.\n\nCài: {}\nTừ file: {}\nDriver: {drivers}\nSau khi cài: {after}\n{store}", c.target, gb(p.target_size()), p.edition(), c.iso)
 }
 
 fn start(ui: &Weak<MainWindow>, c: &Choice, stop: &AtomicBool) -> Result<char, String> {
     check_names(&c.pc, &c.user)?;
-    let xml = Unattend { computer_name: &c.pc, user: &c.user, password: &c.password, time_zone: "SE Asia Standard Time", prevent_encryption: c.no_encrypt, first_logon: &[FINISH] }.to_xml();
+    let xml = Unattend { computer_name: &c.pc, user: &c.user, password: &c.password, time_zone: "SE Asia Standard Time", prevent_encryption: c.no_encrypt, first_logon: &[FINISH, AFTER] }.to_xml();
     let file: PathBuf = std::env::temp_dir().join(format!("caiwin-{}.xml", std::process::id()));
     std::fs::write(&file, xml).map_err(|e| format!("ghi thiết lập: {e}"))?;
     let mut opt = c.options();
     opt.insert("unattend".into(), file.to_string_lossy().into_owned());
-    let result = Plan::new(&opt).and_then(|p| p.execute(&|step, ratio| {
-        let step = step.to_owned();
-        show(ui, move |s| { s.set_step(step.into()); s.set_ratio(ratio); });
-        !stop.load(Ordering::Relaxed)
-    }));
+    let result = Plan::new(&opt).and_then(|p| p.execute(&|step, ratio| progress(ui, stop, step, ratio)));
     let _ = std::fs::remove_file(&file); // có mật khẩu dạng chữ thường
     result
 }

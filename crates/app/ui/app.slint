@@ -171,34 +171,55 @@ component Backup inherits HorizontalLayout {
     }
 }
 
+export struct Item { id: string, name: string, note: string, on: bool, risk: bool, recommend: bool }
+
+component Items inherits Card {
+    in-out property <[Item]> items;
+    // 0: phần mềm, 1: tuỳ chỉnh, 2: ứng dụng rác
+    in property <int> list;
+    horizontal-stretch: 1; preferred-width: 0px; min-width: 290px;
+    HorizontalLayout {
+        spacing: 8px; alignment: start;
+        Btn { text: "Khuyên dùng"; clicked => { S.preset(root.list, true); } }
+        Btn { text: "Bỏ hết"; clicked => { S.preset(root.list, false); } }
+    }
+    @children
+    for i[n] in root.items: Pick {
+        text: i.name; detail: i.note; risk: i.risk; on: i.on;
+        clicked => { root.items[n].on = !root.items[n].on; S.changed(); }
+    }
+    Rectangle { vertical-stretch: 1; }
+}
+
 component After inherits HorizontalLayout {
     spacing: 14px;
-    Card {
-        title: "Phần mềm"; hint: "Chọn 5"; horizontal-stretch: 1; preferred-width: 0px; min-width: 260px;
-        for a in [{n: "Google Chrome", v: true}, {n: "Zalo PC", v: true}, {n: "UniKey", v: true}, {n: "WinRAR", v: true}, {n: "UltraViewer", v: true}, {n: "AnyDesk", v: false}, {n: "Foxit Reader", v: false}, {n: "VLC", v: false}, {n: "K-Lite Codec", v: false}, {n: "Telegram", v: false}]:
-            Tick { text: a.n; value: a.v; }
-        HorizontalLayout { alignment: start; Btn { text: "Chọn bản Office"; } }
-        Rectangle { vertical-stretch: 1; }
+    Items {
+        title: "Phần mềm"; hint: S.app-count; list: 0; items <=> S.apps;
+        Text { text: "Office"; font-size: 13px; font-weight: 700; color: C.ink; }
+        office := Rectangle {
+            height: 34px; border-radius: 6px; border-width: 1px; border-color: C.line; background: C.card;
+            Text { x: 10px; width: parent.width - 44px; text: S.offices[S.office].name; font-size: 14px; color: C.ink; overflow: elide; }
+            Path { x: parent.width - 24px; width: 10px; height: 6px; viewbox-width: 10; viewbox-height: 6; commands: "M 1 1 L 5 5 L 9 1"; stroke: C.soft; stroke-width: 1.5px; }
+            TouchArea { mouse-cursor: pointer; clicked => { offices.show(); } }
+            offices := PopupWindow {
+                y: office.height + 2px; width: office.width; height: S.offices.length * 28px + 8px;
+                Rectangle {
+                    background: C.card; border-width: 1px; border-color: C.line; border-radius: 6px;
+                    VerticalLayout {
+                        padding: 4px;
+                        for o[n] in S.offices: Rectangle {
+                            height: 28px; background: it.has-hover ? C.tint : transparent; border-radius: 4px;
+                            Text { x: 8px; width: parent.width - 16px; text: o.name; font-size: 14px; color: n == S.office ? C.blue : C.ink; overflow: elide; }
+                            it := TouchArea { clicked => { S.office = n; S.changed(); } }
+                        }
+                    }
+                }
+            }
+        }
+        if S.offices[S.office].note != "": Text { text: S.offices[S.office].note; font-size: 12px; color: C.soft; wrap: word-wrap; }
     }
-    Card {
-        title: "Tuỳ chỉnh Windows"; hint: "Chọn 5"; horizontal-stretch: 1; preferred-width: 0px; min-width: 260px;
-        Tick { text: "Hiện This PC trên Desktop"; value: true; }
-        Tick { text: "Hiện đuôi file"; value: true; }
-        Tick { text: "Menu chuột phải kiểu cũ"; value: true; }
-        Tick { text: "Thanh tác vụ căn trái"; value: true; }
-        Tick { text: "Tắt quảng cáo và gợi ý"; value: true; }
-        Tick { text: "Hiệu năng cao"; }
-        Tick { text: "Tắt ngủ đông"; }
-        Tick { text: "Tắt Windows Update"; detail: "Giảm bảo mật"; }
-        Tick { text: "Tắt Core Isolation"; detail: "Giảm bảo mật"; }
-        Rectangle { vertical-stretch: 1; }
-    }
-    Card {
-        title: "Gỡ ứng dụng rác"; hint: "Đọc từ bộ cài đã chọn"; horizontal-stretch: 1; preferred-width: 0px; min-width: 260px;
-        for a in ["Xbox", "Solitaire Collection", "Clipchamp", "Tin tức", "Thời tiết", "Feedback Hub", "Get Help", "Copilot", "Teams cá nhân", "Quick Assist"]:
-            Tick { text: a; value: a != "Quick Assist"; }
-        Rectangle { vertical-stretch: 1; }
-    }
+    Items { title: "Tuỳ chỉnh Windows"; hint: S.tweak-count; list: 1; items <=> S.tweaks; }
+    Items { title: "Gỡ ứng dụng rác"; hint: S.bloat-count; list: 2; items <=> S.bloat; }
 }
 
 // Trạng thái dùng chung giữa giao diện và phần cài đặt.
@@ -219,6 +240,12 @@ export global S {
     in-out property <string> user: "Admin";
     in-out property <string> password;
     in-out property <bool> no-encrypt: true;
+    // Tab 3. Dòng đầu của offices là "Không cài".
+    in-out property <[Item]> apps; in-out property <[Item]> offices; in-out property <int> office;
+    in-out property <[Item]> tweaks; in-out property <[Item]> bloat;
+    in-out property <string> app-count; in-out property <string> tweak-count; in-out property <string> bloat-count;
+    in-out property <string> after-summary; in-out property <bool> missing;
+    callback preset(int, bool); callback download();
     in-out property <string> cpu; in-out property <string> ram; in-out property <string> gpu;
     in-out property <string> secure; in-out property <bool> vmd; in-out property <string> bitlocker; in-out property <string> oem;
     // Thanh dưới: problem khác rỗng thì chưa cài được.
@@ -228,7 +255,7 @@ export global S {
     in-out property <bool> busy;
     // "", confirm, run, ready, error
     in-out property <string> dialog;
-    in-out property <string> step; in-out property <float> ratio; in-out property <string> message;
+    in-out property <string> step; in-out property <float> ratio; in-out property <string> message; in-out property <string> title;
     callback pick-iso(); callback pick-drivers(); callback changed();
     callback start(); callback stop(); callback reboot(); callback cancel();
 }
@@ -241,7 +268,7 @@ component Dialog inherits Rectangle {
         width: 560px; height: body.preferred-height; background: C.card; border-radius: 10px;
         body := VerticalLayout {
             padding: 24px; spacing: 14px;
-            Text { text: S.dialog == "confirm" ? "Xoá ổ " + S.target + ": và cài lại Windows?" : S.dialog == "run" ? "Đang chuẩn bị, chưa xoá gì" : S.dialog == "ready" ? "Đã sẵn sàng cài" : S.dialog == "info" ? "Đã huỷ" : "Chưa cài được"; font-size: 20px; font-weight: 700; color: S.dialog == "confirm" || S.dialog == "error" ? C.red : C.blue; }
+            Text { text: S.dialog == "confirm" ? "Xoá ổ " + S.target + ": và cài lại Windows?" : S.dialog == "run" ? "Đang chuẩn bị, chưa xoá gì" : S.dialog == "ready" ? "Đã sẵn sàng cài" : S.title; font-size: 20px; font-weight: 700; color: S.dialog == "confirm" || S.dialog == "error" ? C.red : C.blue; }
             if S.dialog == "confirm": VerticalLayout {
                 spacing: 12px;
                 Text { text: S.summary; font-size: 14px; color: C.ink; wrap: word-wrap; }
@@ -285,7 +312,7 @@ export component MainWindow inherits Window {
                 Tab { text: "Sao lưu, khôi phục"; on: root.tab == 1; clicked => { root.tab = 1; } }
                 Tab { text: "Sau khi cài"; on: root.tab == 2; clicked => { root.tab = 2; } }
                 Rectangle { horizontal-stretch: 1; }
-                if root.tab != 0: Text { text: "Tab này đang làm: dữ liệu mẫu, chưa có tác dụng"; font-size: 13px; color: C.amber; vertical-alignment: center; }
+                if root.tab == 1: Text { text: "Tab này đang làm: dữ liệu mẫu, chưa có tác dụng"; font-size: 13px; color: C.amber; vertical-alignment: center; }
             }
         }
         Rectangle {
@@ -338,9 +365,55 @@ export component MainWindow inherits Window {
                     Text { text: S.busy ? "Đang kiểm tra..." : S.problem != "" ? S.problem : "Sẽ xoá toàn bộ ổ " + S.target + ": và cài " + S.editions[S.edition]; font-size: 14px; font-weight: 700; color: S.busy ? C.soft : S.problem != "" ? C.amber : C.red; wrap: word-wrap; }
                     if !S.busy && S.problem == "" && S.warning != "": Text { text: S.warning; font-size: 12px; color: C.amber; overflow: elide; }
                 }
+                if root.tab == 2: Text { text: S.after-summary; font-size: 13px; color: C.ink; vertical-alignment: center; }
+                if root.tab == 2 && S.missing: Btn { text: "Tải trước vào kho"; height: 38px; enabled: !S.busy; clicked => { S.download(); } }
                 Btn { text: "Cài Windows"; primary: true; height: 38px; enabled: !S.busy && S.problem == ""; clicked => { S.dialog = "confirm"; } }
             }
         }
     }
     if S.dialog != "": Dialog { }
+}
+
+// Cửa sổ trong Windows mới. state: 0 chờ, 1 đang làm, 2 xong, 3 bỏ qua, 4 lỗi
+export struct Job { group: string, name: string, state: int, note: string }
+
+export component AfterWindow inherits Window {
+    in property <[Job]> jobs;
+    in property <int> current;
+    in property <int> done;
+    in property <bool> finished;
+    in property <bool> reboot;
+    in property <string> summary;
+    callback restart(); callback close();
+    title: "caiwin"; preferred-width: 640px; preferred-height: 600px; min-width: 520px; min-height: 400px;
+    background: C.bg; default-font-family: "Segoe UI";
+    VerticalLayout {
+        padding: 22px; spacing: 14px;
+        Text { text: root.finished ? "Máy đã sẵn sàng" : "Đang hoàn thiện máy"; font-size: 22px; font-weight: 700; color: C.blue; vertical-stretch: 0; }
+        Text { text: root.summary; font-size: 14px; color: C.ink; wrap: word-wrap; vertical-stretch: 0; }
+        Rectangle { height: 10px; border-radius: 5px; background: C.line; clip: true; vertical-stretch: 0;
+            Rectangle { x: 0; width: parent.width * (root.jobs.length == 0 ? 1 : root.done / root.jobs.length); background: C.blue; } }
+        Rectangle {
+            background: C.card; border-radius: 8px; border-width: 1px; border-color: C.line; clip: true; vertical-stretch: 1; min-height: 120px;
+            list := Flickable {
+                x: 1px; y: 6px; width: parent.width - 2px; height: parent.height - 12px; content-width: self.width; content-height: root.jobs.length * 30px;
+                for j[n] in root.jobs: Rectangle {
+                    y: n * 30px; height: 30px; background: j.state == 1 ? C.tint : transparent;
+                    HorizontalLayout {
+                        padding-left: 14px; padding-right: 14px; spacing: 10px;
+                        Text { width: 76px; text: j.state == 0 ? "Chờ" : j.state == 1 ? "Đang làm" : j.state == 2 ? "Xong" : j.state == 3 ? "Bỏ qua" : "Lỗi"; font-size: 13px; font-weight: j.state == 1 || j.state == 4 ? 700 : 400; color: j.state == 4 ? C.red : j.state == 1 ? C.blue : C.soft; vertical-alignment: center; }
+                        Text { text: j.name; font-size: 14px; color: C.ink; vertical-alignment: center; overflow: elide; horizontal-stretch: 0; }
+                        Text { text: j.note != "" ? j.note : j.group; font-size: 12px; color: j.state == 4 ? C.red : C.soft; vertical-alignment: center; horizontal-alignment: right; overflow: elide; horizontal-stretch: 1; }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px; alignment: end; vertical-stretch: 0;
+            if root.finished: Btn { text: root.reboot ? "Để sau" : "Đóng"; primary: !root.reboot; clicked => { root.close(); } }
+            if root.finished && root.reboot: Btn { text: "Khởi động lại"; primary: true; clicked => { root.restart(); } }
+        }
+    }
+    property <length> follow: root.finished ? 0px : -clamp((root.current - 5) * 30px, 0px, max(0px, list.content-height - list.height));
+    changed follow => { list.content-y = root.follow; }
 }
