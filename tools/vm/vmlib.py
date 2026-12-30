@@ -76,13 +76,14 @@ class VM:
 
     def wait(self, limit, until=None, shots=None, step=3, after=""):
         """Chờ máy ảo tắt, hoặc nhật ký có chuỗi until. Trả về False nếu quá giờ."""
-        end = time.time() + limit
+        end = time.time() + limit; last = 0
         while time.time() < end:
             if not self.running(): return until is None
             if until:
                 log = self.log()
                 if after in log and until in (log.split(after)[-1] if after else log): return True
             if shots: self.shot(shots)
+            if time.time() - last > 15: last = time.time(); self.shot(f"t{last - self.t0:04.0f}")  # ảnh theo thời gian để tra lỗi
             time.sleep(step)
         self.shot("qua-gio"); return False
 

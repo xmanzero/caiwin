@@ -53,11 +53,15 @@ fn steps(stage: &Stage, progress: Progress, committed: &mut bool) -> Step {
 
     // Mất điện từ đây trở đi thì máy phải tự vào lại WinPE.
     if let Some(entry) = &job.pe_boot_entry {
+        // Boot manager chỉ dùng mục mặc định khi mục đó có trong displayorder.
+        // addfirst: giữ nguyên các hệ điều hành khác của máy.
+        exec(stage, "bcdedit.exe", &["/store", &bcd, "/displayorder", entry, "/addfirst"])?;
         exec(stage, "bcdedit.exe", &["/store", &bcd, "/default", entry])?;
         exec(stage, "bcdedit.exe", &["/store", &bcd, "/timeout", "3"])?;
         flush(&efi.volume, "EFI")?;
+        // /v: không có nó, bcdedit in mục mặc định là "{default}" thay vì GUID.
         // Đọc lại: chưa chắc chắn WinPE là mặc định thì chưa được xoá gì.
-        let now = exec(stage, "bcdedit.exe", &["/store", &bcd, "/enum", "{bootmgr}"])?;
+        let now = exec(stage, "bcdedit.exe", &["/store", &bcd, "/enum", "{bootmgr}", "/v"])?;
         if !now.to_ascii_lowercase().contains(&entry.to_ascii_lowercase()) { return Err("không đặt được WinPE làm mặc định".into()); }
     }
     state.attempts += 1;
