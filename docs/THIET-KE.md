@@ -200,6 +200,15 @@ Nên mua chứng thư ký số: tool sửa boot, format ổ và gỡ Defender r�
 
 Ghi chú kỹ thuật:
 - WinPE không tạo cổng COM, kể cả sau `wpeinit` và `drvload msports.inf`. Nhật ký ghi vào vùng tạm, nhận ra bằng file `caiwin-stage.id`.
-- Máy ảo Secure Boot (OVMF) thỉnh thoảng treo màn hình đen trước khi chạy WinPE. Tắt S3 không chữa được; `vmlib.py` tự nhận ra và bật lại.
+- Máy ảo Secure Boot (OVMF có SMM) treo màn hình đen trên aicenter nếu dùng irqchip mặc định của KVM. Chữa bằng `kernel-irqchip=split` (thử 6/6 máy vào được); đổi CPU, HPET, S3 không có tác dụng.
 - AppArmor chỉ cho swtpm ghi trong `/tmp` và thư mục home.
 - Chạy lại: `tools/vm/build-pe.sh`, `tools/vm/make-disk.sh`, `tools/vm/test-install.py binh-thuong|rut-dien|sai-dich`; máy thật: `tools/real/boot-once.ps1`, `cleanup.ps1`.
+
+## 14. Kết quả giai đoạn 1 (30/12/2026)
+
+| Bài thử trên máy ảo | Kết quả |
+|---|---|
+| Phân vùng đích bị đổi GUID | Đạt: từ chối, chưa xoá gì |
+| Rút điện khi bung 30%, bật lại | Đạt: tự cài lại từ đầu, vào tới Desktop, phân vùng mồi cùng cỡ nguyên vẹn |
+| Cài bình thường, Secure Boot bật | Đang chạy |
+| Mất điện rồi tự quay lại WinPE từ chính ổ cứng (qua BCD) | Chưa thử. Phải đạt trước khi format máy thật |

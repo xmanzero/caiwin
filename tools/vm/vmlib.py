@@ -7,6 +7,8 @@ STAGE_OFF, STAGE_SIZE, DECOY_OFF, DECOY_SIZE = map(int, open(f"{ROOT}/disk/layou
 
 
 class VM:
+    cpu, smp = "host", "6"
+
     def __init__(self, name, secure=True):
         self.d = f"{ROOT}/vm/{name}"; self.name = name; self.t0 = time.time()
         shutil.rmtree(self.d, ignore_errors=True); os.makedirs(self.d)
@@ -42,7 +44,7 @@ class VM:
         """pe=True: khởi động từ WinPE và thoát khi máy khởi động lại. pe=False: từ đĩa đích."""
         self.tpm = subprocess.Popen(["swtpm", "socket", "--tpm2", "--tpmstate", f"dir={self.tpmdir}", "--ctrl", f"type=unixio,path={self.tpmdir}/sock"], stderr=subprocess.DEVNULL)
         while not os.path.exists(self.tpmdir + "/sock"): time.sleep(0.1)
-        a = ["qemu-system-x86_64", "-machine", "q35,smm=on,accel=kvm", "-cpu", "host", "-smp", "6", "-m", "4096",
+        a = ["qemu-system-x86_64", "-machine", "q35,smm=on,accel=kvm,kernel-irqchip=split", "-cpu", self.cpu, "-smp", self.smp, "-m", "4096",
              "-global", "ICH9-LPC.disable_s3=1",
              "-global", "driver=cfi.pflash01,property=secure,value=on",
              "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={OV}{self.code}", "-drive", f"if=pflash,format=raw,unit=1,file={self.d}/vars.fd",
@@ -56,7 +58,7 @@ class VM:
 
     def power_cut(self):
         """Giết QEMU ngay: tương đương rút điện (bộ nhớ đệm trong máy ảo mất hết)."""
-        if self.p: self.p.send_signal(signal.SIGKILL); self.p.wait()
+        if self.running(): self.p.send_signal(signal.SIGKILL); self.p.wait()
         self.tpm.terminate(); self.tpm.wait()
         for f in (self.tpmdir + "/sock", self.d + "/qmp.sock"):
             if os.path.exists(f): os.unlink(f)
@@ -95,6 +97,6 @@ class VM:
     def decoy_ok(self): return self.read("CaiWin.tmp/moi.txt", DECOY_OFF, DECOY_SIZE) == open(f"{ROOT}/disk/moi.txt").read()
 
     def close(self):
-        if self.running(): self.power_cut()
+        if self.p: self.power_cut()  # cả khi QEMU đã thoát: còn swtpm phải dọn
         shutil.rmtree(self.tpmdir, ignore_errors=True)
 
