@@ -7,7 +7,9 @@ STAGE_OFF, STAGE_SIZE, DECOY_OFF, DECOY_SIZE = map(int, open(f"{ROOT}/disk/layou
 
 
 class VM:
-    cpu, smp = "host", "6"
+    # Thiếu các tối ưu hv_* thì Windows có TPM ảo đứng tới 10 phút lúc tắt máy (đo: gốc 2/3 đứng, có hv 0/11).
+    cpu = "host,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_vpindex,hv_runtime,hv_synic,hv_stimer,hv_time,hv_frequencies"
+    smp = "6"
 
     def __init__(self, name, secure=True, base=None):
         """base: thư mục có win.qcow2 + vars.fd của một Windows đã cài sẵn."""
