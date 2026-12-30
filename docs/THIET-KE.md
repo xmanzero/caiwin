@@ -1,6 +1,6 @@
 # Thiết kế tool cài Windows tự động (bản nháp 2, 30/12/2026)
 
-Trạng thái: **chờ chốt các quyết định ở mục 10**. Đang ở giai đoạn 0, kết quả ở mục 13. Bản 2 đã gộp các ý từ `design_spec.md`; khác biệt ghi ở mục 11.
+Trạng thái: **chờ chốt các quyết định ở mục 10**. Giai đoạn 0 và lõi giai đoạn 1 đã xong, kết quả ở mục 13 và 14. Bản 2 đã gộp các ý từ `design_spec.md`; khác biệt ghi ở mục 11.
 Dấu 🧪 = giả định phải thử trước khi dựa vào.
 
 ## 1. Mục tiêu
@@ -206,9 +206,21 @@ Ghi chú kỹ thuật:
 
 ## 14. Kết quả giai đoạn 1 (30/12/2026)
 
-| Bài thử trên máy ảo | Kết quả |
+Máy ảo, Secure Boot + TPM, chỉ một ổ cứng, chạy từ trong Windows 11 cũ:
+
+| Rút điện | Kết quả |
 |---|---|
-| Phân vùng đích bị đổi GUID | Đạt: từ chối, chưa xoá gì |
-| Rút điện khi bung 30%, bật lại | Đạt: tự cài lại từ đầu, vào tới Desktop, phân vùng mồi cùng cỡ nguyên vẹn |
-| Cài bình thường, Secure Boot bật | Đang chạy |
-| Mất điện rồi tự quay lại WinPE từ chính ổ cứng (qua BCD) | Chưa thử. Phải đạt trước khi format máy thật |
+| Trong WinPE, trước khi xoá | Đạt: về Windows cũ, không mất gì |
+| Ngay sau khi format | Đạt: tự quay lại WinPE từ ổ cứng, cài lại, tới Desktop |
+| Ngay sau khi tạo khởi động | Đạt: vào Windows mới, menu khởi động sạch |
+| (Không rút điện) phân vùng đích bị đổi GUID | Đạt: từ chối, chưa xoá gì |
+
+Máy thật số 1 (Windows 10 18363 → Windows 11 Pro 22631 từ ISO): đạt ngay lần đầu, 448 giây từ lúc hẹn khởi động lại tới khi SSH mở. Secure Boot vẫn bật, WinRE bật, không thiết bị lỗi, D: 3.171 file / 71,6 GB giữ nguyên.
+
+Bài học, không được bỏ khi sửa code:
+- Ghi BCD và đổi tên file nằm trong bộ nhớ đệm. Phải flush **cả volume** EFI và vùng tạm trước khi format.
+- Boot manager bỏ qua mục `default` nếu mục đó không có trong `displayorder`.
+- `bcdedit /enum` in tên tắt (`{default}`, `{current}`); muốn GUID phải thêm `/v`.
+- `state.json` gắn với mã lần cài, để vùng tạm cũ không làm bỏ qua lần cài mới.
+
+Chưa thử: BIOS cũ/MBR, VMD, BitLocker đang bật, ISO dùng `install.esd`, máy chỉ có một ổ C: (tạo vùng tạm bằng cách thu nhỏ), rút điện đúng lúc `bcdboot` đang ghi.
