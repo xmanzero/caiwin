@@ -57,7 +57,6 @@ fn steps(stage: &Stage, progress: Progress, committed: &mut bool) -> Step {
         // addfirst: giữ nguyên các hệ điều hành khác của máy.
         exec(stage, "bcdedit.exe", &["/store", &bcd, "/displayorder", entry, "/addfirst"])?;
         exec(stage, "bcdedit.exe", &["/store", &bcd, "/default", entry])?;
-        exec(stage, "bcdedit.exe", &["/store", &bcd, "/timeout", "3"])?;
         flush(&efi.volume, "EFI")?;
         // /v: không có nó, bcdedit in mục mặc định là "{default}" thay vì GUID.
         // Đọc lại: chưa chắc chắn WinPE là mặc định thì chưa được xoá gì.

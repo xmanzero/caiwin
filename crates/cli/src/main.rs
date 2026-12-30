@@ -3,6 +3,7 @@
 //!       (thay --iso bằng --image F --pe boot.wim --sdi boot.sdi nếu đã tách sẵn)
 //!       caiwin-cli info --iso F | --image F
 //!       caiwin-cli cancel --stage D
+//!       caiwin-cli finish   (chạy từ vùng tạm, trong Windows mới)
 mod prepare;
 
 use std::{collections::HashMap, process::ExitCode};
@@ -19,8 +20,9 @@ fn run() -> Result<(), String> {
         "info" => prepare::info(&opt),
         "plan" => prepare::Plan::new(&opt).map(|p| println!("{p}")),
         "prepare" => { let p = prepare::Plan::new(&opt)?; println!("{p}"); p.execute() }
+        "finish" => prepare::finish(),
         "cancel" => prepare::cancel(&opt),
-        _ => Err("lệnh phải là info, plan, prepare hoặc cancel".into()),
+        _ => Err("lệnh phải là info, plan, prepare, cancel hoặc finish".into()),
     }
 }
 

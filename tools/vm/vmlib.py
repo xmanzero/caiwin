@@ -23,11 +23,11 @@ class VM:
 
     def say(self, *a): print(f"[{self.name} {time.time()-self.t0:4.0f}s]", *a, flush=True)
 
-    def start(self, pe):
+    def start(self, pe, no_reboot=False):
         """OVMF Secure Boot thỉnh thoảng treo khi chưa chạy gì của khách: bật lại tối đa 4 lần."""
         before = self.log().count("] start") if pe else 0
         for _ in range(4):
-            self._launch(pe); end = time.time() + (60 if pe else 25)
+            self._launch(pe, no_reboot); end = time.time() + (60 if pe else 25)
             while time.time() < end:
                 time.sleep(3)
                 if (self.log().count("] start") > before) if pe else self.has_display(): return
@@ -41,7 +41,7 @@ class VM:
             return Image.open(f"{self.d}/khoi-dong.png").size != (640, 480)
         except OSError: return False
 
-    def _launch(self, pe):
+    def _launch(self, pe, no_reboot=False):
         """pe=True: khởi động từ WinPE và thoát khi máy khởi động lại. pe=False: từ đĩa đích."""
         self.tpm = subprocess.Popen(["swtpm", "socket", "--tpm2", "--tpmstate", f"dir={self.tpmdir}", "--ctrl", f"type=unixio,path={self.tpmdir}/sock"], stderr=subprocess.DEVNULL)
         while not os.path.exists(self.tpmdir + "/sock"): time.sleep(0.1)
@@ -52,7 +52,8 @@ class VM:
              "-drive", f"file={self.disk},if=none,id=t,discard=unmap", "-device", f"nvme,drive=t,serial=DISK,bootindex=1",
              "-chardev", f"socket,id=tpm,path={self.tpmdir}/sock", "-tpmdev", "emulator,id=tpm0,chardev=tpm", "-device", "tpm-crb,tpmdev=tpm0",
              "-display", "none", "-vga", "std", "-nic", "none", "-qmp", f"unix:{self.d}/qmp.sock,server=on,wait=off"]
-        if pe: a += ["-no-reboot", "-drive", f"file={self.d}/boot.qcow2,if=none,id=b", "-device", "nvme,drive=b,serial=BOOT,bootindex=0"]
+        if pe or no_reboot: a += ["-no-reboot"]
+        if pe: a += ["-drive", f"file={self.d}/boot.qcow2,if=none,id=b", "-device", "nvme,drive=b,serial=BOOT,bootindex=0"]
         self.p = subprocess.Popen(a)
 
     def running(self): return self.p is not None and self.p.poll() is None

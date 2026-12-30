@@ -111,6 +111,10 @@ impl Plan {
         copy(&self.source.sdi, &dir.join("boot.sdi"))?;
         if let Some(u) = &self.unattend { copy(u, &dir.join("unattend.xml"))?; }
 
+        let me = std::env::current_exe().map_err(|e| e.to_string())?;
+        copy(&me, &dir.join("caiwin-cli.exe"))?;
+        copy(&bundled("libwim-15.dll")?, &dir.join("libwim-15.dll"))?;
+
         let entry = add_boot(&dir, self.stage_letter)?;
         let id = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos().to_string();
         let job = Job {
@@ -135,6 +139,13 @@ impl fmt::Display for Plan {
         writeln!(f, "File cài: {} (bản số {}: {})", self.source.image.display(), self.index, self.edition)?;
         write!(f, "Vùng tạm: {} (cần {:.1} GB, trống {:.1} GB)", stage_dir(self.stage_letter).display(), gb(self.need), gb(self.free))
     }
+}
+
+/// Chạy trong Windows mới ở lần đăng nhập đầu: dọn mục khởi động còn sót nếu mất điện trước khi WinPE kịp dọn.
+pub fn finish() -> Step {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = exe.parent().filter(|d| d.ends_with(STAGE_DIR)).ok_or("finish phải chạy từ vùng tạm")?;
+    remove_boot(dir)
 }
 
 pub fn cancel(opt: &Opt) -> Step {

@@ -10,10 +10,13 @@ vm = VM(case, base=f"{ROOT}/base"); checks = {}
 NEW = "] prepare ma="  # nhật ký của lần cài đầu nằm trước dòng này
 try:
     for src, dst in ((f"{ROOT}/pe/iso-files/sources/boot.wim", "pe.wim"), (f"{ROOT}/pe/iso-files/boot/boot.sdi", "pe.sdi"),
-                     *((f"{ROOT}/dist/{f}", f) for f in ("caiwin-cli.exe", "pe-agent.exe", "libwim-15.dll")), (f"{ROOT}/test.cmd", "test.cmd")):
+                     *((f"{ROOT}/dist/{f}", f) for f in ("caiwin-cli.exe", "pe-agent.exe", "libwim-15.dll")), (f"{ROOT}/unattend.xml", "unattend.xml"), (f"{ROOT}/test.cmd", "test.cmd")):
         vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", src, "CaiWin.tmp/" + dst)
-    vm.start(pe=False)
+    vm.start(pe=False, no_reboot=True)
     checks["chuan bi xong"] = vm.wait(300, until="prepare ma=0")
+    # Windows trong máy ảo đôi khi đứng rất lâu ở cuối bước tắt máy; quá 60 giây thì bật nguội.
+    if not vm.wait(60): vm.say("Windows cũ tắt chậm, bật nguội")
+    vm.power_cut(); vm.start(pe=False)
     checks["WinPE tu o cung"] = checks["chuan bi xong"] and vm.wait(1100, until=CUT[case], step=0.3, after=NEW)
     vm.say("RUT DIEN"); vm.power_cut()
     at_cut = vm.log().split(NEW)[-1]; vm.start(pe=False)
