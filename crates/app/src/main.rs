@@ -29,11 +29,12 @@ fn capture(ui: &MainWindow, dir: String) {
 fn choice(ui: &MainWindow) -> Choice {
     let s = ui.global::<S>();
     let mut pick: Vec<String> = [s.get_apps(), s.get_tweaks(), s.get_bloat()].iter().flat_map(|l| l.iter()).filter(|i| i.on).map(|i| i.id.into()).collect();
+    let copy: Vec<String> = [s.get_folders(), s.get_programs(), s.get_copy_drivers()].iter().flat_map(|l| l.iter()).filter(|i| i.on).map(|i| i.id.into()).collect();
     pick.extend(s.get_offices().row_data(s.get_office() as usize).map(|o| String::from(o.id)).filter(|id| !id.is_empty()));
     Choice {
         iso: s.get_iso().into(), edition: s.get_edition() as u32 + 1, target: s.get_target().into(), stage: s.get_stage().into(), keep: s.get_keep(),
         drivers: s.get_drivers().into(), driver_dir: s.get_driver_dir().into(),
-        pc: s.get_pc().into(), user: s.get_user().into(), password: s.get_password().into(), no_encrypt: s.get_no_encrypt(), pick: pick.join(","),
+        pc: s.get_pc().into(), user: s.get_user().into(), password: s.get_password().into(), no_encrypt: s.get_no_encrypt(), pick: pick.join(","), copy, copy_to: s.get_copy_to().into(), auto_copy: s.get_auto_copy(),
     }
 }
 
@@ -72,6 +73,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let Some(ui) = weak.upgrade() else { return };
         stop.store(false, Ordering::Relaxed);
         let s = ui.global::<S>();
+        s.set_run_title("Đang chuẩn bị, chưa xoá gì".into());
         s.set_step("Đang kiểm tra lần cuối".into());
         s.set_ratio(0.0);
         s.set_dialog("run".into());
@@ -81,10 +83,33 @@ fn main() -> Result<(), slint::PlatformError> {
         let Some(ui) = weak.upgrade() else { return };
         stop.store(false, Ordering::Relaxed);
         let s = ui.global::<S>();
+        s.set_run_title("Đang tải vào kho".into());
         s.set_step("Đang tải phần mềm".into());
         s.set_ratio(0.0);
         s.set_dialog("run".into());
         let _ = send.send(Task::Download(choice(&ui)));
+    }});
+    s.on_pick_copy({ let (weak, refresh) = (ui.as_weak(), refresh.clone()); move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some(d) = rfd::FileDialog::new().set_title("Chọn nơi lưu").set_parent(&ui.window().window_handle()).pick_folder() else { return };
+        ui.global::<S>().set_copy_to(d.to_string_lossy().as_ref().into());
+        refresh();
+    }});
+    let begin = { let (weak, send, stop) = (ui.as_weak(), send.clone(), stop.clone()); move |title: &str, task: &dyn Fn(Choice) -> Task| {
+        let Some(ui) = weak.upgrade() else { return };
+        stop.store(false, Ordering::Relaxed);
+        let s = ui.global::<S>();
+        s.set_run_title(title.into());
+        s.set_step("Đang xem dữ liệu".into());
+        s.set_ratio(0.0);
+        s.set_dialog("run".into());
+        let _ = send.send(task(choice(&ui)));
+    }};
+    s.on_backup({ let begin = begin.clone(); move || begin("Đang sao lưu", &Task::Backup) });
+    s.on_restore({ let weak = ui.as_weak(); move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some(d) = rfd::FileDialog::new().set_title("Chọn bản sao lưu, trong thư mục CaiWin-SaoLuu").set_parent(&ui.window().window_handle()).pick_folder() else { return };
+        begin("Đang khôi phục", &|_| Task::Restore(d.clone()));
     }});
     s.on_preset({ let (weak, refresh) = (ui.as_weak(), refresh.clone()); move |list, on| {
         let Some(ui) = weak.upgrade() else { return };
@@ -104,6 +129,8 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.window().on_close_requested({ let stop = stop.clone(); move || { stop.store(true, Ordering::Relaxed); slint::CloseRequestResponse::HideWindow } });
 
     if let Some(f) = std::env::args().nth(1) { s.set_iso(f.into()); }
+    // Để thử giao diện tự động: hộp chọn thư mục của Windows không bấm bằng kịch bản được.
+    if let Ok(dir) = std::env::var("CAIWIN_SAOLUU") { s.set_copy_to(dir.into()); s.set_auto_copy(true); }
     s.set_busy(true);
     let _ = send.send(Task::Machine(choice(&ui)));
     if let Ok(dir) = std::env::var("CAIWIN_ANH") { capture(&ui, dir); }

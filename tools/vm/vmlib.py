@@ -70,6 +70,16 @@ class VM:
         for f in (self.tpmdir + "/sock", self.d + "/qmp.sock"):
             if os.path.exists(f): os.unlink(f)
 
+    def shutdown(self, limit=240):
+        """Bấm nút nguồn, chờ Windows tự tắt. Đọc đĩa lúc Windows đang chạy có thể thấy thư mục chưa ghi xong."""
+        s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(self.d + "/qmp.sock"); f = s.makefile("rw"); f.readline()
+        for c in ("qmp_capabilities", "system_powerdown"):
+            f.write(json.dumps({"execute": c}) + "\n"); f.flush()
+            while "return" not in (r := json.loads(f.readline())) and "error" not in r: pass
+        s.close(); end = time.time() + limit
+        while self.running() and time.time() < end: time.sleep(1)
+        self.shot("tat-may"); return not self.running()
+
     def shot(self, label):
         try:
             from PIL import Image

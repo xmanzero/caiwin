@@ -1,6 +1,6 @@
 //! Chạy trong Windows mới, bằng quyền quản trị của người dùng: tuỳ chỉnh, gỡ ứng dụng rác, cài phần mềm.
 //! Từng mục độc lập: mục lỗi chỉ được ghi lại, không chặn mục khác. Mất điện thì lần đăng nhập sau làm tiếp.
-use crate::store::office_dir;
+use crate::{backup, store::office_dir};
 use caiwin_core::{catalog::{App, Bloat, CHOSEN_FILE, Catalog, Install, Office, Op, PAYLOAD_DIR, Reg}, job::AFTER_DIR};
 use caiwin_winsys::machine;
 use serde::{Deserialize, Serialize};
@@ -17,10 +17,14 @@ pub struct Row { pub id: String, pub group: &'static str, pub name: String }
 pub struct Outcome { pub failed: usize, pub reboot: bool }
 type Report<'a> = &'a dyn Fn(usize, &Status);
 
+/// Mã "zalo", "chrome" có ở cả phần khôi phục lẫn phần mềm: phải khác nhau, không thì lỗi của bên này bị bên kia che.
+fn restore_id(id: &str) -> String { format!("khoi-phuc-{id}") }
+
 pub fn rows(c: &Catalog) -> Vec<Row> {
     let row = |id: &str, group, name: &str| Row { id: id.into(), group, name: name.into() };
     let mut out: Vec<_> = c.tweaks.iter().map(|t| row(&t.id, "Tuỳ chỉnh", &t.name)).collect();
     out.extend(c.bloat.iter().map(|b| row(&b.id, "Gỡ ứng dụng", &b.name)));
+    out.extend(c.restore.iter().flat_map(|r| &r.items).map(|i| row(&restore_id(&i.id), "Khôi phục", &i.name)));
     out.extend(c.apps.iter().map(|a| row(&a.id, "Phần mềm", &a.name)));
     out.extend(c.office.iter().map(|o| row(&o.id, "Phần mềm", &o.name)));
     out
@@ -103,6 +107,15 @@ pub fn apply(c: &Catalog, payload: &Path, work: &Path, report: Report) -> Outcom
         let r = remove_packages(&bloat, &mut |id, s| { left.retain(|l| l != id); set(id, Ok(s)); });
         let why = r.err().unwrap_or("không có kết quả".into());
         for id in left { set(&id, Err(why.clone())); }
+    }
+    // Trước khi cài phần mềm: Zalo, Chrome mới cài sẽ thấy sẵn dữ liệu cũ.
+    if let Some(r) = &c.restore {
+        let left: Vec<_> = r.items.iter().filter(|i| !done(&restore_id(&i.id))).collect();
+        let dir = if left.is_empty() { Err(String::new()) } else { backup::locate(r) };
+        for i in left {
+            report(at(&restore_id(&i.id)), &Status::Running);
+            set(&restore_id(&i.id), dir.clone().and_then(|d| backup::restore(&d, &i.id, &|_, _| true)).map(Status::Done));
+        }
     }
     for a in c.apps.iter().filter(|a| !done(&a.id)) {
         report(at(&a.id), &Status::Running);
@@ -257,4 +270,17 @@ fn install_office(o: &Office, tool: &str, payload: &Path) -> Step<Status> {
     c.arg("/configure").arg(&xml);
     let code = timed(c, Duration::from_secs(3600))?;
     if code == 0 && has() { Ok(Status::Done(String::new())) } else { Err(format!("cài Office lỗi {code}")) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use caiwin_core::catalog::{Restore, RestoreItem};
+    #[test] fn khoi_phuc_loi_khong_bi_phan_mem_cung_ten_che() {
+        let mut c = Catalog::parse(include_str!("../../../configs/danh-muc.json")).unwrap();
+        c.restore = Some(Restore { path: "x".into(), id: "x".into(), items: ["zalo", "chrome", "t-desktop"].map(|i| RestoreItem { id: i.into(), name: i.into() }).to_vec() });
+        let all = rows(&c);
+        let ids: std::collections::HashSet<_> = all.iter().map(|r| &r.id).collect();
+        assert_eq!(ids.len(), all.len());
+    }
 }

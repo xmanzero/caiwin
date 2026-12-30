@@ -1,5 +1,6 @@
 //! Phần chuẩn bị cài lại Windows, dùng chung cho dòng lệnh và giao diện.
 pub mod after;
+pub mod backup;
 pub mod drivers;
 pub mod prepare;
 mod stage;

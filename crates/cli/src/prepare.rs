@@ -1,4 +1,4 @@
-use crate::{drivers::{self, Keep}, stage::{self, Created}, store};
+use crate::{backup, drivers::{self, Keep}, stage::{self, Created}, store};
 use caiwin_core::{catalog::{CHOSEN_FILE, Catalog, PAYLOAD_DIR}, disk::Partition, drive::Drive, job::{AFTER_DIR, Image, JOB_VERSION, Job, Phase, STAGE_DIR, State, TempStage}};
 use caiwin_image::{iso::Iso, wim::Wim};
 use caiwin_winsys::{disk, machine, volume};
@@ -34,6 +34,16 @@ pub struct Plan {
 
 /// --pick: các mã trong danh mục, cách nhau bằng dấu phẩy.
 fn picked(opt: &Opt) -> Step<Catalog> {
+    let mut c = picked_items(opt)?;
+    if let Some(dir) = opt.get("restore") {
+        // Tab 1 đã nạp lại mọi driver thì không nạp lần nữa.
+        let r = backup::reference(Path::new(dir), opt.get("drivers").is_some_and(|d| d != "all"))?;
+        if !r.items.is_empty() { c.version = caiwin_core::catalog::VERSION; c.restore = Some(r); }
+    }
+    Ok(c)
+}
+
+fn picked_items(opt: &Opt) -> Step<Catalog> {
     match opt.get("pick").filter(|p| !p.is_empty()) { None => Ok(Catalog::default()), Some(p) => store::catalog()?.pick(&p.split(',').collect::<Vec<_>>()) }
 }
 
@@ -98,7 +108,7 @@ fn partition_of(all: &[Partition], letter: char) -> Step<Partition> {
     all.iter().find(|p| volume::is_on(&v, p)).cloned().ok_or(format!("ổ {letter}: không nằm trọn trên một phân vùng thường"))
 }
 
-fn on_drive(path: &Path, letter: char) -> bool {
+pub fn on_drive(path: &Path, letter: char) -> bool {
     path.to_string_lossy().trim_start_matches(r"\\?\").to_ascii_uppercase().starts_with(&format!("{letter}:"))
 }
 
@@ -152,6 +162,7 @@ impl Plan {
         let files = need;
         let need = need + extra.as_deref().map_or(Ok(0), drivers::size)? + drivers::estimate(keep)? / 10 * 11;
         let chosen = picked(opt)?;
+        if opt.get("restore").is_some_and(|d| on_drive(Path::new(d), target_letter)) { return Err(format!("bản sao lưu đang nằm trên ổ {target_letter}:, ổ này sẽ bị xoá. Hãy sao lưu sang ổ khác")); }
         let (payload, missing) = store::size(&chosen)?;
         let need = need + payload;
         let disk = stage_letter.unwrap_or(target_letter);
@@ -280,7 +291,7 @@ impl fmt::Display for Plan {
         writeln!(f, "File cài: {} (bản số {}: {})", self.source.image.display(), self.index, self.edition)?;
         if self.source_lost { writeln!(f, "CHÚ Ý: file bộ cài đang nằm trên ổ {}:, file này sẽ mất sau khi cài", self.target_letter)?; }
         writeln!(f, "Driver: {}{}", self.keep.label(), self.extra.as_ref().map(|d| format!(", thêm {}", d.display())).unwrap_or_default())?;
-        if !self.chosen.is_empty() { writeln!(f, "Sau khi cài: {} phần mềm, {} tuỳ chỉnh, gỡ {} ứng dụng", self.chosen.apps.len() + self.chosen.office.len(), self.chosen.tweaks.len(), self.chosen.bloat.len())?; }
+        if !self.chosen.is_empty() { writeln!(f, "Sau khi cài: {} phần mềm, {} tuỳ chỉnh, gỡ {} ứng dụng, khôi phục {} mục", self.chosen.apps.len() + self.chosen.office.len(), self.chosen.tweaks.len(), self.chosen.bloat.len(), self.chosen.restore.as_ref().map_or(0, |r| r.items.len()))?; }
         match self.stage_letter {
             Some(l) => write!(f, "Vùng tạm: {} (cần {:.1} GB, trống {:.1} GB)", stage_dir(l).display(), gb(self.need), gb(self.free)),
             None => write!(f, "Tạo ổ cài đặt: lấy {:.1} GB của ổ {}: (trống {:.1} GB), cài xong {}", gb(self.need), self.target_letter, gb(self.free), if self.keep_stage { "giữ lại" } else { "tự trả lại" }),

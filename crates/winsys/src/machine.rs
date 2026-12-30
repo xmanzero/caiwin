@@ -121,3 +121,19 @@ pub fn stay_awake() -> Awake {
 impl Drop for Awake {
     fn drop(&mut self) { unsafe { windows_sys::Win32::System::Power::SetThreadExecutionState(windows_sys::Win32::System::Power::ES_CONTINUOUS) }; }
 }
+
+/// Đường dẫn thật của thư mục người dùng (có thể đã chuyển sang ổ khác hoặc OneDrive). name: tên trong "User Shell Folders".
+pub fn user_folder(name: &str) -> Option<String> {
+    const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
+    let (mut buf, mut size) = ([0u16; 1024], 2048u32);
+    // RRF_RT_REG_SZ tự thay %USERPROFILE%.
+    let rc = unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(KEY).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_SZ, null_mut(), buf.as_mut_ptr().cast(), &mut size) };
+    (rc == 0).then(|| String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(1024)]))
+}
+
+/// Giờ máy, dạng 20261230-221530.
+pub fn local_time() -> String {
+    let mut t = unsafe { std::mem::zeroed() };
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
+    format!("{:04}{:02}{:02}-{:02}{:02}{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}

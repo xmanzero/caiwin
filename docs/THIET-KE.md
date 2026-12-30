@@ -223,7 +223,7 @@ Bài học, không được bỏ khi sửa code:
 - `bcdedit /enum` in tên tắt (`{default}`, `{current}`); muốn GUID phải thêm `/v`.
 - `state.json` gắn với mã lần cài, để vùng tạm cũ không làm bỏ qua lần cài mới.
 
-Chưa thử: BIOS cũ/MBR, VMD, BitLocker đang bật, ISO dùng `install.esd`, máy chỉ có một ổ C: (tạo vùng tạm bằng cách thu nhỏ), rút điện đúng lúc `bcdboot` đang ghi.
+Chưa thử: BIOS cũ/MBR, VMD, BitLocker đang bật, máy chỉ có một ổ C: (tạo vùng tạm bằng cách thu nhỏ), rút điện đúng lúc `bcdboot` đang ghi. ISO dùng `install.esd` đã thử trên máy ảo (30/12/2026), kể cả rút điện sau khi format.
 
 ### Driver (30/12/2026)
 
@@ -322,3 +322,22 @@ Máy ảo Windows 11 23H2, 30/12/2026:
 | Rút điện giữa lúc cài phần mềm | Đạt: đăng nhập lại thì làm tiếp |
 
 Chưa thử: các bản Office khác, Windows 10, máy thật.
+
+## 16. Tab 2: Sao lưu, khôi phục (30/12/2026)
+
+- Nơi lưu do người dùng chọn: ổ khác hoặc USB, không được là ổ sẽ cài Windows. Bản sao lưu: `CaiWin-SaoLuu\<tên máy>_<ngày-giờ>\`, có `danh-sach.txt` (SHA-256 từng file) và `manifest.json`.
+- `manifest.json` ghi **cuối cùng**, sau khi đọc lại mọi file thẳng từ đĩa (bỏ qua bộ nhớ đệm) và đối chiếu. Không có file này thì không phải bản sao lưu hoàn chỉnh.
+- Không đi theo junction. File OneDrive chỉ có trên đám mây thì đếm và báo, không chép. File không đọc được thì liệt kê.
+- Khôi phục không ghi đè: file trùng tên khác nội dung được lưu thêm chữ "(sao lưu)". Zalo, Chrome đã có dữ liệu thì từ chối, vì trộn hai cơ sở dữ liệu sẽ hỏng cả hai.
+- Zalo, Chrome đang mở thì không sao lưu.
+- Chrome chỉ lấy dấu trang, lịch sử, biểu tượng trang và tên hồ sơ. Không lấy mật khẩu, phiên đăng nhập, email.
+- Zalo lấy `%AppData%\ZaloData` trừ bộ nhớ đệm. **Tin nhắn chưa thử với tài khoản thật.** Khoá mã hoá trong `Local State` gắn với Windows cũ nên nhiều khả năng phải đăng nhập lại.
+- Wi-Fi xuất kèm mật khẩu dạng chữ thường, nằm trong thư mục sao lưu.
+
+**Nối với cài Windows** (`auto_copy`, `prepare --restore`): sao lưu trước, thiếu một file cũng dừng khi chưa xoá gì. Windows mới tìm bản sao lưu theo mã trong `manifest.json` (ký tự ổ có thể đổi, USB nhận chậm: chờ tới 60 giây), khôi phục trước khi cài phần mềm. Tab 1 đã nạp lại mọi driver thì bỏ qua phần driver.
+
+Zalo và Chrome có ở cả phần khôi phục lẫn phần mềm, nên mục khôi phục mang mã `khoi-phuc-<mã>` trong `ket-qua.json`. Nếu trùng mã, rút điện sau khi khôi phục sẽ làm phần mềm cùng tên bị bỏ qua, và lỗi khôi phục bị kết quả cài phần mềm che mất.
+
+Kiểm tra trên máy ảo: `test-sao-luu.py` (từng tình huống), `test-sau-cai-dien.py` (rút điện sau khi khôi phục), `test-giao-dien.py` (trọn quy trình). Phải tắt Windows bình thường rồi mới đọc đĩa ảo: đọc lúc đang chạy có thể thấy thư mục chưa ghi xong và báo hỏng nhầm.
+
+Chưa thử: khôi phục driver, Wi-Fi, file OneDrive, USB thật.

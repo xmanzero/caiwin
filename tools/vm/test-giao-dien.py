@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Cài Windows bằng chuột thật trên giao diện caiwin: chọn "Tạo ổ cài đặt", bấm Cài, xác nhận, khởi động lại, tới Desktop.
 ISO nằm trên một ổ thứ hai (tmpb/iso-disk.raw).
-Phần mềm khuyên dùng (và .NET 3.5) được tải trong Windows cũ; sau đó rút mạng, Windows mới phải tự cài đủ."""
+Phần mềm khuyên dùng (và .NET 3.5) được tải trong Windows cũ; sau đó rút mạng, Windows mới phải tự cài đủ.
+Trước khi cài, dữ liệu mẫu (Desktop, Zalo, Chrome) được sao lưu sang E:, Windows mới phải tự khôi phục."""
 import json, os, re, subprocess, sys, time
 from PIL import Image
 from vmlib import ROOT, STAGE_OFF, STAGE_SIZE, VM
@@ -23,6 +24,12 @@ public class M { public struct R { public int L,T,Ri,B; }
 $log = 'D:\CaiWin.tmp\caiwin.log'
 function Log($t) { Add-Content $log "[caiwin] gd $t" -Encoding ascii }
 $iso = (Get-ChildItem E:\win11.iso, F:\win11.iso, G:\win11.iso, H:\win11.iso -EA 0 | Select -First 1).FullName
+$U = $env:USERPROFILE; [IO.File]::WriteAllText("$U\Desktop\bao-cao.txt", 'du lieu cu cua khach')
+$c = "$env:LOCALAPPDATA\Google\Chrome\User Data"; mkdir "$c\Default", "$env:APPDATA\ZaloData\media" -Force | Out-Null
+Set-Content "$env:APPDATA\ZaloData\media\anh.txt" 'anh zalo'
+[IO.File]::WriteAllText("$c\Default\Preferences", '{}'); [IO.File]::WriteAllText("$c\Local State", '{"profile":{"info_cache":{"Default":{"name":"Cua hang"}}}}')
+[IO.File]::WriteAllText("$c\Default\Bookmarks", '{"checksum":"","roots":{"bookmark_bar":{"children":[{"id":"5","name":"DAU TRANG CU","type":"url","url":"https://maytinhhaiphong.vn/"}],"id":"1","name":"Bookmarks bar","type":"folder"},"other":{"children":[],"id":"2","name":"Other bookmarks","type":"folder"},"synced":{"children":[],"id":"3","name":"Mobile bookmarks","type":"folder"}},"version":1}')
+$env:CAIWIN_SAOLUU = 'E:\'
 $p = Start-Process D:\CaiWin.tmp\caiwin.exe $iso -PassThru; Start-Sleep 4; $p.Refresh()
 [void][M]::MoveWindow($p.MainWindowHandle, 0, 0, 1280, 752, $true); [void][M]::SetForegroundWindow($p.MainWindowHandle)
 $o = New-Object M+R; [void][M]::ClientToScreen($p.MainWindowHandle, [ref]$o); $c = New-Object M+R; [void][M]::GetClientRect($p.MainWindowHandle, [ref]$c)
@@ -112,7 +119,14 @@ try:
         def log():
             c = next(p for p in vm.parts() if p[2] == C[2]); return vm.read("ProgramData/CaiWin/caiwin.log", c[0], c[1])
         checks["Windows moi don xong"] = bool(until(1500, lambda: "don xong" in log())); time.sleep(20); vm.shot("8-dang-hoan-thien")
-        checks["sau khi cai"] = bool(until(1200, lambda: "sau-cai xong loi=0" in log())); time.sleep(15); vm.shot("9-xong"); vm.power_cut()
+        checks["sau khi cai"] = bool(until(1200, lambda: "sau-cai xong loi=0" in log())); time.sleep(15); vm.shot("9-xong")
+        key = lambda *k: (qmp(vm, {"execute": "send-key", "arguments": {"keys": [{"type": "qcode", "data": x} for x in k]}}), time.sleep(0.4))
+        key("esc"); key("meta_l", "r"); time.sleep(3); [key(x) for x in "chrome"]; key("ret"); time.sleep(25); vm.shot("10-chrome")
+        click(vm, 712, 599); time.sleep(15); vm.shot("11-dau-trang"); checks["tat Windows binh thuong"] = vm.shutdown()
+        c = next(p for p in vm.parts() if p[2] == C[2]); get = lambda f: vm.read("Users/Admin/" + f, c[0], c[1])
+        checks["khoi phuc va phan mem tach rieng"] = all(f"sau-cai {i}: Done" in log() for i in ("khoi-phuc-zalo", "khoi-phuc-chrome", "zalo", "chrome"))
+        for name, f, want in (("Desktop", "Desktop/bao-cao.txt", "du lieu cu"), ("Zalo", "AppData/Roaming/ZaloData/media/anh.txt", "anh zalo"), ("Chrome", "AppData/Local/Google/Chrome/User Data/Default/Bookmarks", "DAU TRANG CU")):
+            checks["tu khoi phuc " + name] = want in get(f)
         print(log()); checks["phan vung nhu ban dau"] = vm.parts() == first
     checks["phan vung moi nguyen ven"] = vm.decoy_ok()
 finally: vm.close()

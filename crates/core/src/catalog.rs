@@ -20,7 +20,18 @@ pub struct Catalog {
     #[serde(default)] pub office: Vec<Office>,
     #[serde(default)] pub tweaks: Vec<Tweak>,
     #[serde(default)] pub bloat: Vec<Bloat>,
+    /// Bản sao lưu cần khôi phục vào Windows mới. Chỉ có trong sau-cai.json.
+    #[serde(default)] pub restore: Option<Restore>,
 }
+
+/// path: đường dẫn trong ổ, không có ký tự ổ vì Windows mới có thể đặt ký tự khác.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Restore { pub path: String, pub id: String, pub items: Vec<RestoreItem> }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreItem { pub id: String, pub name: String }
 
 /// File tải về phải khớp sha256 hoặc đúng chữ ký số của signer.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -124,7 +135,7 @@ impl Catalog {
     pub fn pick(&self, ids: &[&str]) -> Result<Self, String> {
         let has = |id: &str| ids.contains(&id);
         let c = Self {
-            version: self.version, office_tool: self.office_tool.clone(),
+            version: self.version, restore: None, office_tool: self.office_tool.clone(),
             apps: self.apps.iter().filter(|a| has(&a.id)).cloned().collect(), office: self.office.iter().filter(|o| has(&o.id)).cloned().collect(),
             tweaks: self.tweaks.iter().filter(|t| has(&t.id)).cloned().collect(), bloat: self.bloat.iter().filter(|b| has(&b.id)).cloned().collect(),
         };
@@ -134,7 +145,7 @@ impl Catalog {
         Ok(c)
     }
 
-    pub fn is_empty(&self) -> bool { self.apps.is_empty() && self.office.is_empty() && self.tweaks.is_empty() && self.bloat.is_empty() }
+    pub fn is_empty(&self) -> bool { self.apps.is_empty() && self.office.is_empty() && self.tweaks.is_empty() && self.bloat.is_empty() && self.restore.is_none() }
 }
 
 impl Office {

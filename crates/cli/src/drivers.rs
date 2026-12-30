@@ -1,6 +1,6 @@
 //! Sao lưu driver của Windows đang chạy vào vùng tạm và chọn driver ổ cứng cho WinPE.
 use caiwin_core::inf::{self, Class};
-use std::{collections::HashSet, fs, path::{Path, PathBuf}};
+use std::{collections::{HashMap, HashSet}, fs, path::{Path, PathBuf}};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Keep { All, Storage, None }
@@ -18,23 +18,27 @@ impl Keep {
     }
 }
 
-/// Dung lượng các gói sẽ được xuất, tính từ kho driver mà chưa ghi gì. Gói hãng thứ ba có bản sao .inf là oem*.inf.
-pub fn estimate(keep: Keep) -> Step<u64> {
-    if keep == Keep::None { return Ok(0); }
+/// Dung lượng từng gói hãng thứ ba, đọc từ kho driver mà chưa ghi gì. Gói hãng thứ ba có bản sao .inf là oem*.inf.
+pub fn sizes() -> Step<Vec<(Class, u64)>> {
     let windows = PathBuf::from(std::env::var_os("SystemRoot").ok_or("thiếu SystemRoot")?);
     let list = |p: &Path| fs::read_dir(p).map(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>()).map_err(|e| format!("đọc {}: {e}", p.display()));
     let is_inf = |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("inf"));
-    let oem: HashSet<Vec<u8>> = list(&windows.join("INF"))?.into_iter().filter(is_inf)
+    let oem: HashMap<Vec<u8>, Class> = list(&windows.join("INF"))?.into_iter().filter(is_inf)
         .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().starts_with("oem"))).filter_map(|p| fs::read(p).ok())
-        .filter(|b| keep.wants(inf::class(b))).collect();
-    let sizes: HashSet<u64> = oem.iter().map(|b| b.len() as u64).collect();
-    let mut total = 0;
+        .map(|b| { let c = inf::class(&b); (b, c) }).collect();
+    let lengths: HashSet<u64> = oem.keys().map(|b| b.len() as u64).collect();
+    let mut out = Vec::new();
     for package in list(&windows.join("System32\\DriverStore\\FileRepository"))? {
-        let hit = list(&package).unwrap_or_default().iter().filter(|p| is_inf(p))
-            .any(|p| fs::metadata(p).is_ok_and(|m| sizes.contains(&m.len())) && fs::read(p).is_ok_and(|b| oem.contains(&b)));
-        if hit { total += size(&package)?; }
+        let hit = list(&package).unwrap_or_default().iter().filter(|p| is_inf(p)).filter(|p| fs::metadata(p).is_ok_and(|m| lengths.contains(&m.len())))
+            .find_map(|p| fs::read(p).ok().and_then(|b| oem.get(&b).copied()));
+        if let Some(class) = hit { out.push((class, size(&package)?)); }
     }
-    Ok(total)
+    Ok(out)
+}
+
+pub fn estimate(keep: Keep) -> Step<u64> {
+    if keep == Keep::None { return Ok(0); }
+    Ok(sizes()?.iter().filter(|(c, _)| keep.wants(*c)).map(|(_, n)| n).sum())
 }
 
 type Step<T = ()> = Result<T, String>;
@@ -69,22 +73,29 @@ pub fn clean(dir: &Path) -> Step {
     }
 }
 
-/// Xuất driver hãng thứ ba rồi bỏ các nhóm không cần. Trả về số gói giữ lại.
-pub fn backup(dir: &Path, keep: Keep) -> Step<usize> {
+/// Xuất mọi driver hãng thứ ba. Trả về thư mục từng gói và nhóm của nó.
+pub fn export(dir: &Path) -> Step<Vec<(PathBuf, Class)>> {
     clean(dir)?;
     fs::create_dir_all(dir).map_err(|e| format!("tạo {}: {e}", dir.display()))?;
     let out = crate::hidden("pnputil.exe").args(["/export-driver", "*"]).arg(dir).output().map_err(|e| format!("pnputil: {e}"))?;
     let found = infs(dir)?;
     // Máy không có driver hãng thứ ba thì pnputil cũng báo lỗi; hai trường hợp không phân biệt được nên dừng để hỏi.
     if !out.status.success() || found.is_empty() {
-        return Err(format!("sao lưu driver lỗi {:?}, được {} gói. Bỏ qua sao lưu: --drivers none", out.status.code(), found.len()));
+        return Err(format!("sao lưu driver lỗi {:?}, được {} gói. Hãy bỏ chọn sao lưu driver", out.status.code(), found.len()));
     }
-    let mut kept = 0;
+    // pnputil tạo mỗi gói một thư mục ngay dưới dir; gói có nhiều .inf chỉ tính một lần.
+    let mut packages: Vec<(PathBuf, Class)> = Vec::new();
     for (inf, class) in found {
-        // pnputil tạo mỗi gói một thư mục ngay dưới dir.
-        let package = inf.strip_prefix(dir).ok().and_then(|p| p.components().next()).map(|c| dir.join(c));
-        match package { Some(p) if p != inf && !keep.wants(class) => clean(&p)?, _ => kept += 1 }
+        let Some(p) = inf.strip_prefix(dir).ok().and_then(|p| p.components().next()).map(|c| dir.join(c)).filter(|p| *p != inf) else { continue };
+        if !packages.iter().any(|(q, _)| *q == p) { packages.push((p, class)); }
     }
+    Ok(packages)
+}
+
+/// Xuất driver rồi bỏ các nhóm không cần. Trả về số gói giữ lại.
+pub fn backup(dir: &Path, keep: Keep) -> Step<usize> {
+    let mut kept = 0;
+    for (package, class) in export(dir)? { if keep.wants(class) { kept += 1; } else { clean(&package)?; } }
     Ok(kept)
 }
 

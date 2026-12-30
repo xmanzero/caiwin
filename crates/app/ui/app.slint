@@ -129,44 +129,42 @@ component Install inherits HorizontalLayout {
 
 component Backup inherits HorizontalLayout {
     spacing: 14px;
-    VerticalLayout {
-        spacing: 12px; horizontal-stretch: 1; preferred-width: 0px; min-width: 420px; alignment: start;
-        Card {
-            title: "Driver"; hint: "Theo nhóm thiết bị";
-            Tick { text: "Mạng và Wi-Fi"; detail: "Kèm các mạng Wi-Fi đã lưu"; value: true; }
-            Tick { text: "Đồ hoạ"; value: true; }
-            Tick { text: "Âm thanh"; value: true; }
-            Tick { text: "Ổ cứng, IRST/VMD"; value: true; }
-            Tick { text: "USB, Bluetooth, khác"; value: true; }
-            Tick { text: "Máy in"; }
-        }
-        Card {
-            title: "Ứng dụng";
-            Tick { text: "Zalo PC"; detail: "File và ảnh đã nhận. Tin nhắn chưa bảo đảm khôi phục được."; }
-            Tick { text: "Chrome"; detail: "Dấu trang, lịch sử. Mật khẩu không mang theo được, hãy bật đồng bộ Google."; }
-        }
+    Card {
+        title: "Dữ liệu trên máy này"; hint: S.copy-size;
+        horizontal-stretch: 1; preferred-width: 0px; min-width: 380px;
+        for i[n] in S.folders: Pick { text: i.name; detail: i.note; on: i.on; clicked => { S.folders[n].on = !S.folders[n].on; S.changed(); } }
+        Rectangle { height: 1px; background: C.line; }
+        for i[n] in S.programs: Pick { text: i.name; detail: i.note; on: i.on; clicked => { S.programs[n].on = !S.programs[n].on; S.changed(); } }
+        if S.programs.length == 0: Text { text: "Máy này không có dữ liệu Zalo hay Chrome."; font-size: 13px; color: C.soft; }
+        Rectangle { vertical-stretch: 1; }
     }
     VerticalLayout {
-        spacing: 12px; horizontal-stretch: 1; preferred-width: 0px; min-width: 420px; alignment: start;
+        spacing: 12px; horizontal-stretch: 1; preferred-width: 0px; min-width: 380px; alignment: start;
         Card {
-            title: "Thư mục trên ổ C:"; hint: "Đã chọn 18,6 GB";
-            Tick { text: "Desktop"; detail: "4,2 GB"; value: true; }
-            Tick { text: "Documents"; detail: "2,9 GB"; value: true; }
-            Tick { text: "Downloads"; detail: "11,5 GB"; value: true; }
-            Tick { text: "Pictures"; detail: "Trống"; }
-            Tick { text: "Videos"; detail: "Trống"; }
-            Tick { text: "Music"; detail: "Trống"; }
-        }
-        Card {
-            title: "Nơi lưu";
+            title: "Nơi lưu"; hint: "Ổ khác hoặc USB, không phải ổ sẽ cài Windows";
             HorizontalLayout {
                 spacing: 8px;
-                Rectangle { height: 34px; border-radius: 6px; background: C.bg; border-width: 1px; border-color: C.line;
-                    Text { x: 10px; text: "D:\\SaoLuu\\CAIWIN-GEN12"; font-size: 14px; color: C.ink; } }
-                Btn { text: "Đổi"; }
+                Rectangle {
+                    height: 34px; border-radius: 6px; background: C.bg; border-width: 1px; border-color: C.line;
+                    Text { x: 10px; width: parent.width - 20px; text: S.copy-to == "" ? "Chưa chọn" : S.copy-to; font-size: 14px; color: S.copy-to == "" ? #76849a : C.ink; overflow: elide; }
+                }
+                Btn { text: "Chọn nơi lưu"; clicked => { S.pick-copy(); } }
             }
-            Tick { text: "Tự khôi phục sau khi cài Windows"; value: true; }
-            HorizontalLayout { spacing: 8px; alignment: start; Btn { text: "Sao lưu ngay"; } Btn { text: "Khôi phục từ bản có sẵn"; } }
+            if S.copy-problem != "": Text { text: S.copy-problem; font-size: 13px; color: C.amber; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: 8px; alignment: start;
+                Btn { text: "Sao lưu ngay"; primary: true; enabled: !S.busy && S.copy-problem == "" && S.copy-to != ""; clicked => { S.backup(); } }
+                Btn { text: "Khôi phục từ bản có sẵn"; clicked => { S.restore(); } }
+            }
+        }
+        Card {
+            title: "Khi cài lại Windows";
+            Pick { text: "Sao lưu trước, rồi tự khôi phục vào Windows mới"; detail: "Sao lưu lỗi thì dừng lại, chưa xoá gì."; on: S.auto-copy; clicked => { S.auto-copy = !S.auto-copy; S.changed(); } }
+        }
+        Card {
+            title: "Driver"; hint: "Chỉ cần khi muốn giữ bản riêng";
+            Text { text: "Cài lại bằng Tab 1 đã tự nạp lại driver, không cần chọn ở đây."; font-size: 12px; color: C.soft; wrap: word-wrap; }
+            for i[n] in S.copy-drivers: Pick { text: i.name; detail: i.note; on: i.on; clicked => { S.copy-drivers[n].on = !S.copy-drivers[n].on; S.changed(); } }
         }
     }
 }
@@ -246,6 +244,12 @@ export global S {
     in-out property <string> app-count; in-out property <string> tweak-count; in-out property <string> bloat-count;
     in-out property <string> after-summary; in-out property <bool> missing;
     callback preset(int, bool); callback download();
+    // Tab 2
+    in-out property <[Item]> folders; in-out property <[Item]> programs; in-out property <[Item]> copy-drivers;
+    in-out property <string> copy-to; in-out property <string> copy-size; in-out property <string> copy-problem;
+    in-out property <bool> auto-copy;
+    in-out property <string> run-title;
+    callback pick-copy(); callback backup(); callback restore();
     in-out property <string> cpu; in-out property <string> ram; in-out property <string> gpu;
     in-out property <string> secure; in-out property <bool> vmd; in-out property <string> bitlocker; in-out property <string> oem;
     // Thanh dưới: problem khác rỗng thì chưa cài được.
@@ -268,7 +272,7 @@ component Dialog inherits Rectangle {
         width: 560px; height: body.preferred-height; background: C.card; border-radius: 10px;
         body := VerticalLayout {
             padding: 24px; spacing: 14px;
-            Text { text: S.dialog == "confirm" ? "Xoá ổ " + S.target + ": và cài lại Windows?" : S.dialog == "run" ? "Đang chuẩn bị, chưa xoá gì" : S.dialog == "ready" ? "Đã sẵn sàng cài" : S.title; font-size: 20px; font-weight: 700; color: S.dialog == "confirm" || S.dialog == "error" ? C.red : C.blue; }
+            Text { text: S.dialog == "confirm" ? "Xoá ổ " + S.target + ": và cài lại Windows?" : S.dialog == "run" ? S.run-title : S.dialog == "ready" ? "Đã sẵn sàng cài" : S.title; font-size: 20px; font-weight: 700; color: S.dialog == "confirm" || S.dialog == "error" ? C.red : C.blue; }
             if S.dialog == "confirm": VerticalLayout {
                 spacing: 12px;
                 Text { text: S.summary; font-size: 14px; color: C.ink; wrap: word-wrap; }
@@ -312,7 +316,6 @@ export component MainWindow inherits Window {
                 Tab { text: "Sao lưu, khôi phục"; on: root.tab == 1; clicked => { root.tab = 1; } }
                 Tab { text: "Sau khi cài"; on: root.tab == 2; clicked => { root.tab = 2; } }
                 Rectangle { horizontal-stretch: 1; }
-                if root.tab == 1: Text { text: "Tab này đang làm: dữ liệu mẫu, chưa có tác dụng"; font-size: 13px; color: C.amber; vertical-alignment: center; }
             }
         }
         Rectangle {

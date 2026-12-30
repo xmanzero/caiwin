@@ -1,7 +1,7 @@
 //! Luồng làm việc: đọc máy, kiểm tra lựa chọn, chuẩn bị cài.
 use crate::{DiskRow, DriveRow, Item, MainWindow, PartRow, S};
 use caiwin_core::unattend::{AFTER, FINISH, Unattend, check_names};
-use caiwin_setup::{drivers::{self, Keep}, prepare::{self, Opt, Plan}, store};
+use caiwin_setup::{backup::{self, Group}, drivers::{self, Keep}, prepare::{self, Opt, Plan}, store};
 use caiwin_winsys::{disk, machine, volume};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use std::{path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc::Receiver}};
@@ -13,9 +13,11 @@ pub struct Choice {
     pub pc: String, pub user: String, pub password: String, pub no_encrypt: bool,
     /// Các mã đã chọn ở Tab 3.
     pub pick: String,
+    /// Tab 2: các mục, nơi lưu, và có sao lưu rồi tự khôi phục khi cài hay không.
+    pub copy: Vec<String>, pub copy_to: String, pub auto_copy: bool,
 }
 
-pub enum Task { Machine(Choice), Open(Choice), Check(Choice), Prepare(Choice), Download(Choice), Cancel, Reboot, Quit }
+pub enum Task { Machine(Choice), Open(Choice), Check(Choice), Prepare(Choice), Download(Choice), Backup(Choice), Restore(PathBuf), Cancel, Reboot, Quit }
 
 impl Choice {
     fn options(&self) -> Opt {
@@ -43,12 +45,28 @@ pub fn run(tasks: Receiver<Task>, ui: Weak<MainWindow>, stop: Arc<AtomicBool>) {
         if matches!(task, Task::Check(_)) { while let Ok(next) = tasks.try_recv() { let last = !matches!(next, Task::Check(_)); task = next; if last { break; } } }
         match task {
             Task::Quit => return,
-            Task::Machine(mut c) => { catalog(&ui, &mut c); describe(&ui); if c.iso.is_empty() { check(&ui, c) } else { open(&ui, c) } }
+            Task::Machine(mut c) => { catalog(&ui, &mut c); data(&ui, &mut c); describe(&ui); if c.iso.is_empty() { check(&ui, c) } else { open(&ui, c) } }
             Task::Open(c) => open(&ui, c),
             Task::Check(c) => check(&ui, c),
             Task::Prepare(c) => match start(&ui, &c, &stop) {
                 Ok(letter) => ready(&ui, letter),
                 Err(e) => { fail(&ui, e); check(&ui, c); }
+            },
+            Task::Backup(c) => match save(&ui, &c, &stop) {
+                Ok((dir, m)) => {
+                    let gone = m.missed.len();
+                    let mut text = format!("Đã lưu và đọc lại kiểm tra {} file ({}) vào:\n{}", m.items.iter().map(|i| i.files).sum::<u64>(), gb(m.items.iter().map(|i| i.bytes).sum()), dir.display());
+                    if gone > 0 { text += &format!("\n\nCòn {gone} file không đọc được, ví dụ:\n{}", m.missed.iter().take(4).cloned().collect::<Vec<_>>().join("\n")); }
+                    if m.cloud > 0 { text += &format!("\n\n{} file OneDrive chỉ có trên đám mây nên không chép.", m.cloud); }
+                    let title = if gone > 0 { "Sao lưu chưa đủ" } else { "Đã sao lưu xong" };
+                    show(&ui, move |s| { s.set_title(title.into()); s.set_message(text.into()); s.set_dialog("info".into()); });
+                    check(&ui, c);
+                }
+                Err(e) => fail_as(&ui, "Chưa sao lưu được", upper(e)),
+            },
+            Task::Restore(dir) => match restore(&ui, &dir, &stop) {
+                Ok(text) => show(&ui, move |s| { s.set_title("Kết quả khôi phục".into()); s.set_message(text.into()); s.set_dialog("info".into()); }),
+                Err(e) => fail_as(&ui, "Chưa khôi phục được", upper(e)),
             },
             Task::Download(c) => {
                 let result = store::catalog().and_then(|all| all.pick(&c.pick.split(',').filter(|p| !p.is_empty()).collect::<Vec<_>>())).and_then(|p| store::ensure(&p, &|step, ratio| progress(&ui, &stop, step, ratio)));
@@ -71,6 +89,51 @@ fn progress(ui: &Weak<MainWindow>, stop: &AtomicBool, step: &str, ratio: f32) ->
     let step = step.to_owned();
     show(ui, move |s| { s.set_step(step.into()); s.set_ratio(ratio); });
     !stop.load(Ordering::Relaxed)
+}
+
+fn upper(mut e: String) -> String {
+    if let Some(c) = e.chars().next() { e.replace_range(..c.len_utf8(), &c.to_uppercase().to_string()); }
+    e
+}
+
+/// Dữ liệu có trên máy, cho Tab 2. Tính dung lượng sau, vì có thể lâu.
+fn data(ui: &Weak<MainWindow>, c: &mut Choice) {
+    let all = backup::sources(c.target.chars().next().unwrap_or('C'));
+    let list = |g: Group, sizes: &std::collections::HashMap<String, u64>| all.iter().filter(|s| s.group == g).map(|s| {
+        let size = match sizes.get(s.id) { None => "đang tính".into(), Some(0) if s.id == "wifi" => String::new(), Some(0) => "Trống".into(), Some(&n) if n < 1 << 30 => format!("{} MB", n.div_ceil(1 << 20)), Some(&n) => gb(n) };
+        let note = [size, s.note.clone()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(". ");
+        Item { id: s.id.into(), name: s.name.into(), note: note.into(), on: s.recommend && sizes.get(s.id) != Some(&0) || s.id == "wifi", recommend: s.recommend, risk: false }
+    }).collect::<Vec<_>>();
+    let put = |sizes: std::collections::HashMap<String, u64>| {
+        let (f, p, d) = (list(Group::Folder, &sizes), list(Group::App, &sizes), list(Group::Driver, &sizes));
+        let on: Vec<String> = f.iter().chain(&p).chain(&d).filter(|i| i.on).map(|i| i.id.to_string()).collect();
+        show(ui, move |s| { s.set_folders(model(f)); s.set_programs(model(p)); s.set_copy_drivers(model(d)); });
+        on
+    };
+    put(Default::default());
+    c.copy = put(backup::sizes(&all.iter().map(|s| s.id).collect::<Vec<_>>()));
+}
+
+fn save(ui: &Weak<MainWindow>, c: &Choice, stop: &AtomicBool) -> Result<(PathBuf, backup::Manifest), String> {
+    backup::backup(std::path::Path::new(&c.copy_to), &c.copy.iter().map(String::as_str).collect::<Vec<_>>(), &|step, ratio| progress(ui, stop, step, ratio))
+}
+
+fn restore(ui: &Weak<MainWindow>, dir: &std::path::Path, stop: &AtomicBool) -> Result<String, String> {
+    let m = backup::open(dir)?;
+    let mut lines = vec![format!("Bản sao lưu của máy {}, {}", m.pc, m.made)];
+    for i in m.items.iter().filter(|i| i.files > 0) {
+        if stop.load(Ordering::Relaxed) { lines.push("Đã dừng theo yêu cầu. Khôi phục lại lần nữa sẽ làm tiếp.".into()); break; }
+        lines.push(match backup::restore(dir, &i.id, &|step, ratio| progress(ui, stop, step, ratio)) { Ok(n) if n.is_empty() => format!("{}: xong", i.name), Ok(n) => format!("{}: xong. {}", i.name, upper(n)), Err(e) => format!("{}: LỖI, {e}", i.name) });
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Vì sao chưa sao lưu được. None: được.
+fn copy_problem(c: &Choice) -> Option<String> {
+    if c.copy.is_empty() { return Some("Chưa chọn dữ liệu nào".into()); }
+    if c.copy_to.is_empty() { return None; }
+    if c.copy_to.to_uppercase().starts_with(&c.target.to_uppercase()) { return Some(format!("Nơi lưu đang ở ổ {}:, ổ này sẽ bị xoá khi cài Windows. Hãy chọn ổ khác hoặc USB", c.target)); }
+    None
 }
 
 /// Nạp danh mục cho Tab 3, đánh dấu sẵn các mục khuyên dùng.
@@ -180,6 +243,8 @@ fn disks(target: char) -> Vec<DiskRow> {
 /// Đọc lại máy và nói rõ vì sao chưa cài được.
 fn check(ui: &Weak<MainWindow>, mut c: Choice) {
     count(ui, &c);
+    let copying = copy_problem(&c);
+    { let (problem, n) = (copying.clone().unwrap_or_default(), c.copy.len()); show(ui, move |s| { s.set_copy_problem(problem.into()); s.set_copy_size(format!("Đã chọn {n} mục").into()); }); }
     let target = c.target.chars().next().unwrap_or('C');
     let mut opt = c.options();
     let need = if c.iso.is_empty() { Ok(0) } else { prepare::need(&opt) };
@@ -196,6 +261,8 @@ fn check(ui: &Weak<MainWindow>, mut c: Choice) {
     let result = if c.iso.is_empty() { Err("Chọn file ISO để bắt đầu".into()) }
         else if let Err(e) = &need { Err(e.clone()) }
         else if let Err(e) = &rows { Err(e.clone()) }
+        else if let Some(why) = copying.filter(|_| c.auto_copy) { Err(format!("Mục Sao lưu: {why}")) }
+        else if c.auto_copy && c.copy_to.is_empty() { Err("Chọn nơi lưu ở mục Sao lưu, hoặc tắt sao lưu trước khi cài".into()) }
         else if c.stage.is_empty() { Err("Chọn nơi chứa file cài ở mục 3".into()) }
         else { Plan::new(&opt).map(|p| (summary(&c, &p), p.source_lost())) };
     let drives: Vec<_> = list.into_iter().filter(|(l, ..)| *l != target).map(|(l, free, p)| DriveRow { letter: l.to_string().into(), detail: format!("Trống {}", gb(free)).into(), reason: p.unwrap_or_default().into() }).collect();
@@ -212,7 +279,7 @@ fn check(ui: &Weak<MainWindow>, mut c: Choice) {
                 if lost { warnings.push(format!("File ISO đang nằm trên ổ {target}:, file này sẽ mất sau khi cài.")); }
                 s.set_summary(summary.into()); s.set_problem("".into());
             }
-            Err(e) => { let mut e = e; if let Some(f) = e.get(..1) { let up = f.to_uppercase(); e.replace_range(..1, &up); } s.set_problem(e.into()); }
+            Err(e) => s.set_problem(upper(e).into()),
         }
         if warn_bitlocker { warnings.push(format!("Ổ {target}: đang bật BitLocker.")); }
         s.set_warning(warnings.join(" ").into());
@@ -226,8 +293,9 @@ fn summary(c: &Choice, p: &Plan) -> String {
         else { format!("File cài để tạm ở ổ {}:, dữ liệu trên ổ này giữ nguyên.", c.stage) };
     let (a, t, b) = (p.chosen().apps.len() + p.chosen().office.len(), p.chosen().tweaks.len(), p.chosen().bloat.len());
     let after = if a + t + b == 0 { "không làm gì thêm".into() } else { format!("{a} phần mềm, {t} tuỳ chỉnh, gỡ {b} ứng dụng") };
+    let saving = if c.auto_copy { format!("Sao lưu {} mục vào {} trước, rồi tự khôi phục\n", c.copy.len(), c.copy_to) } else { "KHÔNG sao lưu dữ liệu trước khi cài\n".into() };
     let drivers = match c.drivers.as_str() { "all" => "nạp lại tất cả driver của máy", "storage" => "chỉ nạp driver ổ cứng", _ => "không nạp driver của máy" };
-    format!("Mọi thứ trên ổ {}: ({}) sẽ mất, gồm Desktop, Documents, Downloads và phần mềm đã cài.\n\nCài: {}\nTừ file: {}\nDriver: {drivers}\nSau khi cài: {after}\n{store}", c.target, gb(p.target_size()), p.edition(), c.iso)
+    format!("Mọi thứ trên ổ {}: ({}) sẽ mất, gồm Desktop, Documents, Downloads và phần mềm đã cài.\n\nCài: {}\nTừ file: {}\nDriver: {drivers}\nSau khi cài: {after}\n{saving}{store}", c.target, gb(p.target_size()), p.edition(), c.iso)
 }
 
 fn start(ui: &Weak<MainWindow>, c: &Choice, stop: &AtomicBool) -> Result<char, String> {
@@ -237,6 +305,11 @@ fn start(ui: &Weak<MainWindow>, c: &Choice, stop: &AtomicBool) -> Result<char, S
     std::fs::write(&file, xml).map_err(|e| format!("ghi thiết lập: {e}"))?;
     let mut opt = c.options();
     opt.insert("unattend".into(), file.to_string_lossy().into_owned());
+    if c.auto_copy {
+        // Thiếu một file cũng dừng: sau bước này bản gốc sẽ bị xoá.
+        let kept = Plan::new(&opt).and_then(|_| save(ui, c, stop)).and_then(|(dir, m)| match m.missed.first() { None => Ok(dir), Some(f) => Err(format!("còn {} file chưa sao lưu được, ví dụ {f}. Hãy đóng chương trình đang dùng file đó, hoặc bỏ chọn thư mục chứa nó", m.missed.len())) });
+        match kept { Ok(dir) => { opt.insert("restore".into(), dir.to_string_lossy().into_owned()); } Err(e) => { let _ = std::fs::remove_file(&file); return Err(e); } }
+    }
     let result = Plan::new(&opt).and_then(|p| p.execute(&|step, ratio| progress(ui, stop, step, ratio)));
     let _ = std::fs::remove_file(&file); // có mật khẩu dạng chữ thường
     result

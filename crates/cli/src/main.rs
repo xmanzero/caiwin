@@ -13,9 +13,12 @@
 //!       caiwin-cli list                 các mã có trong danh mục, và file nào đã có trong kho
 //!       caiwin-cli download --pick ...  tải trước vào kho
 //!       caiwin-cli apply --pick ...     làm ngay trên Windows đang chạy, không cài lại
+//!       caiwin-cli backup [--to THU-MUC --pick MA,...]   không có --to: chỉ liệt kê và tính dung lượng
+//!       caiwin-cli restore --from THU-MUC-SAO-LUU [--pick MA,...]
+//!       (prepare --restore THU-MUC-SAO-LUU: tự khôi phục vào Windows mới)
 //!       caiwin-cli sau-cai   (chạy từ ProgramData\CaiWin, trong Windows mới)
 //!       caiwin-cli finish   (chạy từ ProgramData\CaiWin, trong Windows mới)
-use caiwin_setup::{after, prepare, store};
+use caiwin_setup::{after, backup, prepare, store};
 use std::{cell::RefCell, collections::HashMap, process::ExitCode};
 
 fn run() -> Result<(), String> {
@@ -55,11 +58,33 @@ fn run() -> Result<(), String> {
             let out = after::apply(&c, &kho, &work, &|i, s| println!("{}: {s:?}", rows[i].name));
             println!("Lỗi: {}. Cần khởi động lại: {}", out.failed, out.reboot);
             Ok(()) }
+        "backup" => {
+            let ids = |all: Vec<&'static str>| opt.get("pick").map_or(all.clone(), |p| all.into_iter().filter(|i| p.split(',').any(|x| x == *i)).collect());
+            let all = backup::sources('C');
+            let Some(to) = opt.get("to") else {
+                let sizes = backup::sizes(&all.iter().map(|s| s.id).collect::<Vec<_>>());
+                for s in &all { println!("{:<12} {:>8} MB  {}{}  {}", s.id, sizes[s.id] >> 20, if s.recommend { "* " } else { "  " }, s.name, s.note); }
+                return Ok(());
+            };
+            let last = RefCell::new(String::new());
+            let (dir, m) = backup::backup(std::path::Path::new(to), &ids(all.iter().map(|s| s.id).collect()), &|step, _| { if *last.borrow() != step { println!("{step}"); step.clone_into(&mut last.borrow_mut()); } true })?;
+            for i in &m.items { println!("{:<12} {} file, {} MB", i.id, i.files, i.bytes >> 20); }
+            for f in &m.missed { println!("THIEU: {f}"); }
+            println!("SAO LUU XONG: {} (thiếu {}, trên đám mây {})", dir.display(), m.missed.len(), m.cloud);
+            Ok(()) }
+        "restore" => { let dir = std::path::PathBuf::from(opt.get("from").ok_or("thiếu --from")?);
+            let m = backup::open(&dir)?;
+            let mut bad = 0;
+            for i in m.items.iter().filter(|i| i.files > 0 && opt.get("pick").is_none_or(|p| p.split(',').any(|x| x == i.id))) {
+                match backup::restore(&dir, &i.id, &|_, _| true) { Ok(n) => println!("{}: xong {n}", i.id), Err(e) => { bad += 1; println!("{}: LOI {e}", i.id); } }
+            }
+            println!("KHOI PHUC XONG: {bad} lỗi");
+            Ok(()) }
         "sau-cai" => { let (_, c) = after::chosen()?; let rows = after::rows(&c);
             after::resume(&|i, s| println!("{}: {s:?}", rows[i].name)).map(|_| ()) }
         "finish" => prepare::finish(),
         "cancel" => prepare::cancel(&opt).map(|m| println!("{m}")),
-        _ => Err("lệnh phải là info, drives, list, plan, prepare, cancel, download, apply, sau-cai hoặc finish".into()),
+        _ => Err("lệnh phải là info, drives, list, plan, prepare, cancel, backup, restore, download, apply, sau-cai hoặc finish".into()),
     }
 }
 
