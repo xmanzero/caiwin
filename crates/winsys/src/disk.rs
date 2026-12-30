@@ -3,6 +3,8 @@ use caiwin_core::disk::{Partition, PartitionId, PartitionRef};
 use std::{fs::{File, OpenOptions}, io, os::windows::{fs::OpenOptionsExt, io::AsRawHandle}, ptr::{null, null_mut}};
 use windows_sys::{Win32::{Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE}, System::{IO::DeviceIoControl, Ioctl::*}}, core::GUID};
 
+const EFI_SYSTEM: &str = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
+
 /// Mở thiết bị chỉ để hỏi thông tin. access 0 là đủ cho các IOCTL metadata.
 pub(crate) fn open_device(path: &str) -> io::Result<File> {
     OpenOptions::new().access_mode(0).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(path)
@@ -37,7 +39,8 @@ fn read_disk(number: u32) -> io::Result<Vec<Partition>> {
                 PARTITION_STYLE_MBR if p.Anonymous.Mbr.PartitionType != 0 => PartitionId::Mbr { disk_signature: (*layout).Anonymous.Mbr.Signature },
                 _ => return None,
             };
-            Some(Partition { disk_number: number, reference: PartitionRef { id, offset: p.StartingOffset as u64, size: p.PartitionLength as u64 } })
+            let is_efi = p.PartitionStyle == PARTITION_STYLE_GPT && guid(&p.Anonymous.Gpt.PartitionType) == EFI_SYSTEM;
+            Some(Partition { disk_number: number, is_efi, reference: PartitionRef { id, offset: p.StartingOffset as u64, size: p.PartitionLength as u64 } })
         }).collect())
     }
 }

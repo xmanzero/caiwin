@@ -23,6 +23,8 @@ pub struct PartitionRef {
 #[derive(Debug, Clone)]
 pub struct Partition {
     pub disk_number: u32,
+    /// Kiểu phân vùng là EFI System (chỉ đĩa GPT).
+    pub is_efi: bool,
     pub reference: PartitionRef,
 }
 
@@ -64,10 +66,10 @@ pub fn locate<'a>(all: &'a [Partition], want: &PartitionRef) -> Result<&'a Parti
 mod tests {
     use super::*;
     fn gpt(n: u32, d: &str, p: &str, offset: u64, size: u64) -> Partition {
-        Partition { disk_number: n, reference: PartitionRef { id: PartitionId::Gpt { disk_guid: d.into(), partition_guid: p.into() }, offset, size } }
+        Partition { disk_number: n, is_efi: false, reference: PartitionRef { id: PartitionId::Gpt { disk_guid: d.into(), partition_guid: p.into() }, offset, size } }
     }
     fn mbr(n: u32, sig: u32, offset: u64, size: u64) -> Partition {
-        Partition { disk_number: n, reference: PartitionRef { id: PartitionId::Mbr { disk_signature: sig }, offset, size } }
+        Partition { disk_number: n, is_efi: false, reference: PartitionRef { id: PartitionId::Mbr { disk_signature: sig }, offset, size } }
     }
 
     #[test] fn tim_dung_du_so_dia_va_chu_hoa_thuong_thay_doi() {

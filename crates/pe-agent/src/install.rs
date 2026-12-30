@@ -29,9 +29,9 @@ pub fn run(stage: &Stage, progress: Progress) -> Result<(), Failure> {
 
 fn steps(stage: &Stage, progress: Progress, committed: &mut bool) -> Step {
     if !machine::is_winpe() { return Err("chỉ được chạy trong WinPE".into()); }
-    let mut state = stage.state()?;
-    *committed = state.phase != Phase::Pending;
     let job = stage.job()?;
+    let mut state = stage.state()?.for_job(&job);
+    *committed = state.phase != Phase::Pending;
     let parts = disk::partitions();
     let efi = resolve(&parts, &job.efi, "Phân vùng EFI")?;
     let target = resolve(&parts, &job.target, "Phân vùng cài Windows")?;

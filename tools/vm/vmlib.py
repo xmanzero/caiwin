@@ -9,14 +9,15 @@ STAGE_OFF, STAGE_SIZE, DECOY_OFF, DECOY_SIZE = map(int, open(f"{ROOT}/disk/layou
 class VM:
     cpu, smp = "host", "6"
 
-    def __init__(self, name, secure=True):
+    def __init__(self, name, secure=True, base=None):
+        """base: thư mục có win.qcow2 + vars.fd của một Windows đã cài sẵn."""
         self.d = f"{ROOT}/vm/{name}"; self.name = name; self.t0 = time.time()
         shutil.rmtree(self.d, ignore_errors=True); os.makedirs(self.d)
         self.code = "OVMF_CODE_4M.ms.fd" if secure else "OVMF_CODE_4M.fd"
-        shutil.copy(OV + self.code.replace("CODE", "VARS"), self.d + "/vars.fd")
+        shutil.copy(f"{base}/vars.fd" if base else OV + self.code.replace("CODE", "VARS"), self.d + "/vars.fd")
         self.disk = self.d + "/disk.qcow2"
-        for base, out in ((f"{ROOT}/disk/base.raw", self.disk), (f"{ROOT}/pe/boot.img", self.d + "/boot.qcow2")):
-            subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", base, "-F", "raw", out], check=True)
+        for src, fmt, out in ((f"{base}/win.qcow2", "qcow2", self.disk) if base else (f"{ROOT}/disk/base.raw", "raw", self.disk), (f"{ROOT}/pe/boot.img", "raw", self.d + "/boot.qcow2")):
+            subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", src, "-F", fmt, out], check=True)
         self.tpmdir = tempfile.mkdtemp(prefix="caiwin-tpm-")  # AppArmor chỉ cho swtpm ghi ở /tmp
         self.p = None
 
@@ -73,14 +74,14 @@ class VM:
             s.close(); Image.open(f"{self.d}/s.ppm").save(f"{self.d}/{label}.png")
         except (OSError, ValueError): pass
 
-    def wait(self, limit, until=None, shots=None):
+    def wait(self, limit, until=None, shots=None, step=3):
         """Chờ máy ảo tắt, hoặc nhật ký có chuỗi until. Trả về False nếu quá giờ."""
         end = time.time() + limit
         while time.time() < end:
             if not self.running(): return until is None
             if until and until in self.log(): return True
             if shots: self.shot(shots)
-            time.sleep(3)
+            time.sleep(step)
         self.shot("qua-gio"); return False
 
     def on_part(self, offset, size, mode, *cmd):

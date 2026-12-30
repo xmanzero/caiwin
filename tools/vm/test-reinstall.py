@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Cài lại từ trong Windows cũ, chỉ có một đĩa, rút điện giữa chừng. Cần base/win.qcow2.
+Dùng: test-reinstall.py truoc-xoa | sau-format | sau-boot"""
+import re, subprocess, sys, time
+from vmlib import ROOT, STAGE_OFF, STAGE_SIZE, VM
+
+CUT = {"truoc-xoa": "] start", "sau-format": "format-ok", "sau-boot": "boot-ok"}
+case = sys.argv[1]
+vm = VM(case, base=f"{ROOT}/base"); checks = {}
+OLD = vm.log().count("desktop user=")
+try:
+    for src, dst in ((f"{ROOT}/pe/boot-new.wim", "pe.wim"), (f"{ROOT}/pe/iso-files/boot/boot.sdi", "pe.sdi"),
+                     (f"{ROOT}/caiwin-cli.exe", "caiwin-cli.exe"), (f"{ROOT}/test.cmd", "test.cmd")):
+        vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", src, "CaiWin.tmp/" + dst)
+    vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", "/dev/null", "CaiWin.tmp/caiwin.log")
+    vm.start(pe=False)
+    checks["chuan bi xong"] = vm.wait(300, until="prepare ma=0")
+    checks["WinPE tu o cung"] = checks["chuan bi xong"] and vm.wait(200, until=CUT[case], step=0.3)
+    vm.say("RUT DIEN"); vm.power_cut()
+    at_cut = vm.log(); vm.start(pe=False)
+    checks["tu tat sau khi bat lai"] = vm.wait(1100, shots="sau-cat"); vm.power_cut()
+    log = vm.log()
+    if case == "truoc-xoa":
+        checks["cat truoc khi xoa"] = "commit" not in at_cut
+        checks["ve Windows cu, khong xoa gi"] = "windows-chay-lai" in log and "commit" not in log
+    else:
+        checks["toi Desktop moi"] = "desktop user=KyThuat" in log
+        vm.start(pe=False); checks["khoi dong lai binh thuong"] = vm.wait(200); vm.power_cut()
+        bcd = vm.read("CaiWin.tmp/bcd-sau.txt")
+        checks["het muc WinPE"] = bool(bcd) and "CaiWin" not in bcd
+        print("so muc Windows trong BCD:", len(re.findall(r"winload\.efi", bcd)))
+    checks["phan vung moi nguyen ven"] = vm.decoy_ok()
+finally:
+    vm.close()
+ok = all(checks.values())
+vm.say("DAT" if ok else "HONG", checks)
+print("--- prepare.log"); print(vm.read("CaiWin.tmp/prepare.log"))
+print("--- nhat ky"); print("\n".join(l for l in vm.log().splitlines() if not re.search(r"apply [1-9]0%", l)))
+sys.exit(not ok)

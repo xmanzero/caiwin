@@ -10,6 +10,8 @@ pub const STAGE_DIR: &str = "CaiWin.tmp";
 #[serde(deny_unknown_fields)]
 pub struct Job {
     pub version: u32,
+    /// Mã riêng của lần cài này; state.json của lần khác sẽ không được dùng.
+    pub id: String,
     /// Phân vùng sẽ bị XOÁ SẠCH để cài Windows.
     pub target: PartitionRef,
     /// Phân vùng EFI. Không format, chỉ ghi file khởi động.
@@ -36,6 +38,7 @@ impl Job {
         let head: Head = serde_json::from_str(text).map_err(|e| format!("job.json hỏng: {e}"))?;
         if head.version != JOB_VERSION { return Err(format!("job.json phiên bản {} không hỗ trợ", head.version)); }
         let job: Job = serde_json::from_str(text).map_err(|e| format!("job.json hỏng: {e}"))?;
+        if job.id.is_empty() { return Err("job.json thiếu mã lần cài".into()); }
         if job.target == job.efi { return Err("phân vùng cài trùng phân vùng EFI".into()); }
         if job.image.index == 0 || job.image.sha256.len() != 64 { return Err("thông tin image không hợp lệ".into()); }
         if !plain_name(&job.image.file) || !job.unattend.as_deref().is_none_or(plain_name) { return Err("tên file trong job.json không hợp lệ".into()); }
@@ -49,18 +52,32 @@ impl Job {
 pub enum Phase { #[default] Pending, Installing, Installed }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct State { pub phase: Phase, pub attempts: u32 }
+pub struct State { pub job_id: String, pub phase: Phase, pub attempts: u32 }
+
+impl State {
+    /// Trạng thái còn sót của lần cài trước coi như chưa có gì.
+    pub fn for_job(self, job: &Job) -> Self {
+        if self.job_id == job.id { self } else { Self { job_id: job.id.clone(), ..Self::default() } }
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     fn json(version: u32, efi_part: &str, file: &str) -> String {
-        format!(r#"{{"version":{version},
+        format!(r#"{{"version":{version},"id":"lan-2",
           "target":{{"style":"gpt","disk_guid":"D","partition_guid":"W","offset":1,"size":2}},
           "efi":{{"style":"gpt","disk_guid":"D","partition_guid":"{efi_part}","offset":1,"size":2}},
           "image":{{"file":"{file}","index":6,"sha256":"{}"}},"unattend":null,"pe_boot_entry":null}}"#, "a".repeat(64))
     }
     #[test] fn doc_job_hop_le() { assert_eq!(Job::parse(&json(1, "E", "install.wim")).unwrap().image.index, 6); }
+    #[test] fn trang_thai_lan_cai_truoc_bi_bo_qua() {
+        let job = Job::parse(&json(1, "E", "install.wim")).unwrap();
+        let done = |id: &str| State { job_id: id.into(), phase: Phase::Installed, attempts: 1 }.for_job(&job);
+        assert_eq!(done("lan-1").phase, Phase::Pending);
+        assert_eq!(done("lan-1").job_id, "lan-2");
+        assert_eq!(done("lan-2").phase, Phase::Installed);
+    }
     #[test] fn tu_choi_phien_ban_la() { assert!(Job::parse(&json(2, "E", "install.wim")).unwrap_err().contains("phiên bản 2")); }
     #[test] fn tu_choi_target_trung_efi() { assert!(Job::parse(&json(1, "W", "install.wim")).is_err()); }
     #[test] fn tu_choi_duong_dan_ra_ngoai() {

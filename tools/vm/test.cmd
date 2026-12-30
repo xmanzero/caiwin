@@ -1,0 +1,14 @@
+@echo off
+rem Chay bang SYSTEM khi Windows trong may ao khoi dong. %1 = o vung tam, vi du D:
+cd /d %1\CaiWin.tmp
+if exist test.done goto sau
+echo x> test.done
+caiwin-cli.exe prepare --target C --stage %1 --image install.wim --index 1 --pe pe.wim --sdi pe.sdi --unattend unattend.xml > prepare.log 2>&1
+echo [caiwin] prepare ma=%errorlevel%>> caiwin.log
+bcdedit /enum all > bcd-truoc.txt
+shutdown /r /t 3
+exit /b
+:sau
+bcdedit /enum all > bcd-sau.txt
+echo [caiwin] windows-chay-lai>> caiwin.log
+shutdown /s /t 3

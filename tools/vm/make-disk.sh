@@ -3,8 +3,8 @@
 # GUID cố định để job.json cũng cố định. Chỉ cần chạy lại khi đổi bố cục hoặc file cài.
 set -euo pipefail
 cd /fast/caiwin && mkdir -p disk && cd disk
-[ -f pro.wim ] || wimlib-imagex export ../src/sources/install.wim 6 pro.wim >/dev/null
-SHA=$(sha256sum pro.wim | cut -d' ' -f1)
+[ -f install.wim ] || wimlib-imagex export ../src/sources/install.wim 6 install.wim >/dev/null
+SHA=$(sha256sum install.wim | cut -d' ' -f1)
 D=11111111-1111-4111-8111-111111111111; E=22222222-2222-4222-8222-222222222222
 W=33333333-3333-4333-8333-333333333333
 rm -f base.raw; truncate -s 100G base.raw
@@ -15,10 +15,10 @@ off() { echo $(( $(info $1 'First sector') * 512 )); }
 size() { echo $(( ($(info $1 'Last sector') - $(info $1 'First sector') + 1) * 512 )); }
 /usr/sbin/mkfs.vfat -F 32 -s 1 -h 2048 --offset $(info 1 'First sector') base.raw $(( $(size 1) / 1024 )) >/dev/null
 cat > job.json <<J
-{"version":1,
+{"version":1,"id":"mau",
  "target":{"style":"gpt","disk_guid":"$D","partition_guid":"$W","offset":$(off 3),"size":$(size 3)},
  "efi":{"style":"gpt","disk_guid":"$D","partition_guid":"$E","offset":$(off 1),"size":$(size 1)},
- "image":{"file":"pro.wim","index":1,"sha256":"$SHA"},
+ "image":{"file":"install.wim","index":1,"sha256":"$SHA"},
  "unattend":"unattend.xml","pe_boot_entry":null}
 J
 echo "du lieu khach $(date +%s)" > moi.txt
@@ -30,7 +30,7 @@ part() { # số phân vùng, nhãn, các file chép vào CaiWin.tmp
   echo "$SUDO_PASS" | sudo -S -p '' umount $m; rmdir $m
   dd if=part.ntfs of=base.raw bs=1M conv=sparse,notrunc oflag=seek_bytes seek=$(off $n) status=none; rm -f part.ntfs
 }
-part 4 STAGE pro.wim job.json ../unattend.xml
+part 4 STAGE install.wim job.json ../unattend.xml
 part 5 MOI moi.txt
 { off 4; size 4; off 5; size 5; } | paste -sd' ' > layout.txt
 cat job.json layout.txt; ls -lsh base.raw; echo "make-disk OK"

@@ -1,0 +1,26 @@
+//! Chuẩn bị cài lại, chạy trong Windows cũ. Không format gì: chỉ ghi vùng tạm và hẹn khởi động.
+//! Dùng: caiwin-cli plan|prepare --target C --stage D --image F --index N --pe F --sdi F [--unattend F]
+//!       caiwin-cli cancel --stage D
+mod prepare;
+
+use std::{collections::HashMap, process::ExitCode};
+
+fn run() -> Result<(), String> {
+    let mut args = std::env::args().skip(1);
+    let action = args.next().unwrap_or_default();
+    let mut opt = HashMap::new();
+    while let Some(k) = args.next() {
+        let key = k.strip_prefix("--").ok_or(format!("tham số lạ: {k}"))?.to_owned();
+        opt.insert(key, args.next().ok_or(format!("{k} thiếu giá trị"))?);
+    }
+    match action.as_str() {
+        "plan" => prepare::Plan::new(&opt).map(|p| println!("{p}")),
+        "prepare" => { let p = prepare::Plan::new(&opt)?; println!("{p}"); p.execute() }
+        "cancel" => prepare::cancel(&opt),
+        _ => Err("lệnh phải là plan, prepare hoặc cancel".into()),
+    }
+}
+
+fn main() -> ExitCode {
+    match run() { Ok(()) => ExitCode::SUCCESS, Err(e) => { eprintln!("LOI: {e}"); ExitCode::FAILURE } }
+}

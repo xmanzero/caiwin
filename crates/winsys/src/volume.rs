@@ -40,6 +40,19 @@ pub fn is_on(volume: &str, p: &Partition) -> bool {
 
 pub fn find(p: &Partition) -> Option<String> { all().into_iter().find(|v| is_on(v, p)) }
 
+/// Volume đang gắn với một ký tự ổ, ví dụ `C`.
+pub fn from_letter(letter: char) -> io::Result<String> {
+    let mut buf = [0u16; 64];
+    if unsafe { GetVolumeNameForVolumeMountPointW(wide(&format!("{letter}:\\")).as_ptr(), buf.as_mut_ptr(), 64) } == 0 { return Err(io::Error::last_os_error()); }
+    Ok(text(&buf))
+}
+
+pub fn free_bytes(root: &str) -> io::Result<u64> {
+    let mut free = 0;
+    if unsafe { GetDiskFreeSpaceExW(wide(root).as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) } == 0 { return Err(io::Error::last_os_error()); }
+    Ok(free)
+}
+
 /// Ký tự ổ hiện có của volume, dạng `C:\`.
 pub fn letter(volume: &str) -> Option<String> {
     let (mut buf, mut len) = (vec![0u16; 1024], 0);
