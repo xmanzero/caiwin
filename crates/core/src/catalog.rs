@@ -70,7 +70,19 @@ pub enum Install {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Office { pub id: String, pub name: String, pub product: String, pub channel: String, #[serde(default)] pub note: String, pub mb: u32 }
+pub struct Office {
+    pub id: String, pub name: String, pub product: String, pub channel: String,
+    /// Thư mục của kênh này trên máy chủ Microsoft, để tự tải file lớn bằng nhiều kết nối. Không có thì công cụ Office tự tải hết.
+    #[serde(default)] pub cdn: Option<String>,
+    #[serde(default)] pub note: String, pub mb: u32,
+    /// Các ứng dụng có trong bản này, theo tên của Office Deployment Tool.
+    pub parts: Vec<String>,
+    /// Ứng dụng sẽ cài. Trống trong danh-muc.json, chỉ có trong sau-cai.json.
+    #[serde(default)] pub chosen: Vec<String>,
+}
+
+/// Ứng dụng Office chọn sẵn.
+pub const OFFICE_DEFAULT: [&str; 3] = ["Word", "Excel", "PowerPoint"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -125,6 +137,10 @@ impl Catalog {
             if url.is_some_and(|u| !u.starts_with("https://")) { return Err(format!("{CATALOG_FILE}: link của {file} phải là https")); }
             if url.is_some() && signer.is_none() && sha.is_none() { return Err(format!("{CATALOG_FILE}: {file} có link tải thì phải có signer hoặc sha256")); }
         }
+        for o in &self.office {
+            if o.parts.is_empty() || !o.parts.iter().chain(&o.chosen).all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric())) { return Err(format!("{CATALOG_FILE}: danh sách ứng dụng của {} không hợp lệ", o.name)); }
+        }
+        if self.office.iter().filter_map(|o| o.cdn.as_ref()).any(|u| !u.starts_with("https://") || !u.ends_with('/')) { return Err(format!("{CATALOG_FILE}: cdn của Office phải là https và kết thúc bằng /")); }
         for r in self.tweaks.iter().flat_map(|t| &t.steps).chain(self.bloat.iter().flat_map(|b| &b.steps)) {
             if let Op::Reg(r) = r { if usize::from(r.dword.is_some()) + usize::from(r.text.is_some()) + usize::from(r.delete) != 1 { return Err(format!("{CATALOG_FILE}: {} {} cần đúng một trong dword, text, delete", r.key, r.name)); } }
         }
@@ -132,9 +148,13 @@ impl Catalog {
     }
 
     /// Chỉ giữ các mục có mã trong danh sách. Mã lạ là lỗi, để không âm thầm bỏ sót.
+    /// Office: `ltsc2024` cài Word, Excel, PowerPoint; `ltsc2024:Word+Outlook` cài đúng các ứng dụng đó.
     pub fn pick(&self, ids: &[&str]) -> Result<Self, String> {
+        let split: Vec<_> = ids.iter().map(|i| i.split_once(':').map_or((*i, None), |(id, p)| (id, Some(p)))).collect();
+        if let Some((id, _)) = split.iter().find(|(id, p)| p.is_some() && !self.office.iter().any(|o| o.id == *id)) { return Err(format!("\"{id}\" không có ứng dụng con để chọn")); }
+        let ids: Vec<_> = split.iter().map(|s| s.0).collect();
         let has = |id: &str| ids.contains(&id);
-        let c = Self {
+        let mut c = Self {
             version: self.version, restore: None, office_tool: self.office_tool.clone(),
             apps: self.apps.iter().filter(|a| has(&a.id)).cloned().collect(), office: self.office.iter().filter(|o| has(&o.id)).cloned().collect(),
             tweaks: self.tweaks.iter().filter(|t| has(&t.id)).cloned().collect(), bloat: self.bloat.iter().filter(|b| has(&b.id)).cloned().collect(),
@@ -142,6 +162,11 @@ impl Catalog {
         let known = |id: &&&str| c.apps.iter().any(|a| a.id == **id) || c.office.iter().any(|a| a.id == **id) || c.tweaks.iter().any(|a| a.id == **id) || c.bloat.iter().any(|a| a.id == **id);
         if let Some(id) = ids.iter().find(|id| !known(id)) { return Err(format!("danh mục không có mục \"{id}\"")); }
         if c.office.len() > 1 { return Err("chỉ chọn được một bản Office".into()); }
+        for o in &mut c.office {
+            let want: Vec<&str> = split.iter().find(|s| s.0 == o.id).and_then(|s| s.1).map_or(OFFICE_DEFAULT.to_vec(), |p| p.split('+').collect());
+            if let Some(x) = want.iter().find(|w| !o.parts.iter().any(|p| p == *w)) { return Err(format!("{} không có ứng dụng \"{x}\"", o.name)); }
+            o.chosen = want.into_iter().map(String::from).collect();
+        }
         Ok(c)
     }
 
@@ -150,10 +175,11 @@ impl Catalog {
 
 impl Office {
     /// Cấu hình cho Office Deployment Tool. source: thư mục chứa (hoặc sẽ chứa) bộ cài.
+    /// Chưa chọn ứng dụng nào: cả bộ. Dùng khi tải về kho, để lần sau chọn khác đi không phải tải lại.
     pub fn config(&self, source: &str) -> String {
         let source = source.replace('&', "&amp;").replace('"', "&quot;");
         // Bỏ OneDrive cũ, Skype for Business và Teams: máy bán lẻ không dùng.
-        let skip: String = ["Groove", "Lync", "Teams", "Bing"].iter().map(|a| format!("<ExcludeApp ID=\"{a}\"/>")).collect();
+        let skip: String = ["Groove", "Lync", "Teams", "Bing"].into_iter().chain(self.parts.iter().map(String::as_str).filter(|p| !self.chosen.is_empty() && !self.chosen.iter().any(|c| c == p))).map(|a| format!("<ExcludeApp ID=\"{a}\"/>")).collect();
         format!("<Configuration><Add SourcePath=\"{source}\" OfficeClientEdition=\"64\" Channel=\"{}\"><Product ID=\"{}\"><Language ID=\"en-us\"/>{skip}</Product></Add><Display Level=\"None\" AcceptEULA=\"TRUE\"/><Property Name=\"AUTOACTIVATE\" Value=\"0\"/></Configuration>", self.channel, self.product)
     }
 }
@@ -176,6 +202,16 @@ mod tests {
         assert!(c.pick(&[]).unwrap().is_empty());
         // sau-cai.json đọc lại được y như lúc ghi.
         assert_eq!(Catalog::parse(&serde_json::to_string(&p).unwrap()).unwrap().apps[0].file, "chrome.msi");
+    }
+    #[test] fn chon_ung_dung_office() {
+        let c = Catalog::parse(REAL).unwrap();
+        let skipped = |id: &str| { let o = c.pick(&[id]).unwrap().office.remove(0); let x = o.config("D:\\kho"); o.parts.iter().filter(|p| x.contains(&format!("ExcludeApp ID=\"{p}\""))).cloned().collect::<Vec<_>>().join(" ") };
+        assert_eq!(skipped("ltsc2024"), "Outlook OneNote Access OneDrive");
+        assert_eq!(skipped("ltsc2024:Word+Outlook"), "Excel PowerPoint OneNote Access OneDrive");
+        assert!(!c.office[0].config("x").contains("\"Word\"")); // tải về thì lấy cả bộ
+        assert!(c.pick(&["home2024:Outlook"]).is_err() && c.pick(&["ltsc2024:"]).is_err() && c.pick(&["chrome:Word"]).is_err());
+        // Mọi bản đều có đủ ứng dụng chọn sẵn.
+        assert!(c.office.iter().all(|o| c.pick(&[&o.id]).is_ok()));
     }
     #[test] fn tu_choi_link_khong_kiem_duoc() {
         let bad = |from: &str, to: &str| Catalog::parse(&REAL.replacen(from, to, 1)).is_err();

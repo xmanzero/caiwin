@@ -208,10 +208,17 @@ component After inherits HorizontalLayout {
                         for o[n] in S.offices: Rectangle {
                             height: 28px; background: it.has-hover ? C.tint : transparent; border-radius: 4px;
                             Text { x: 8px; width: parent.width - 16px; text: o.name; font-size: 14px; color: n == S.office ? C.blue : C.ink; overflow: elide; }
-                            it := TouchArea { clicked => { S.office = n; S.changed(); } }
+                            it := TouchArea { clicked => { S.office = n; S.office-changed(); } }
                         }
                     }
                 }
+            }
+        }
+        if S.office > 0: Rectangle {
+            height: ceil(S.parts.length / 2) * 26px;
+            for p[n] in S.parts: Rectangle {
+                x: mod(n, 2) * parent.width / 2; y: floor(n / 2) * 26px; width: parent.width / 2; height: 26px;
+                Pick { width: 100%; height: 100%; text: p.name; on: p.on; clicked => { S.part(n); } }
             }
         }
         if S.offices[S.office].note != "": Text { text: S.offices[S.office].note; font-size: 12px; color: C.soft; wrap: word-wrap; }
@@ -243,6 +250,8 @@ export global S {
     in-out property <[Item]> tweaks; in-out property <[Item]> bloat;
     in-out property <string> app-count; in-out property <string> tweak-count; in-out property <string> bloat-count;
     in-out property <string> after-summary; in-out property <bool> missing;
+    // Ứng dụng trong bản Office đang chọn.
+    in-out property <[Item]> parts; callback office-changed(); callback part(int);
     callback preset(int, bool); callback download();
     // Tab 2
     in-out property <[Item]> folders; in-out property <[Item]> programs; in-out property <[Item]> copy-drivers;

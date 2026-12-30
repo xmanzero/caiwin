@@ -16,6 +16,7 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Log "giay=$([int]((Get-Date) - $start).TotalSeconds)"
 $u = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
 Log ('da-cai: ' + ((Get-ItemProperty $u -EA 0 | % DisplayName | Sort -Unique) -join ' | '))
+Log ('office: ' + ((Get-ChildItem 'C:\Program Files\Microsoft Office\root\Office16\*' -Include WINWORD.EXE, EXCEL.EXE, POWERPNT.EXE, OUTLOOK.EXE, ONENOTE.EXE, MSACCESS.EXE, MSPUB.EXE -EA 0 | % Name | Sort) -join ' ') + " onedrive=$(Test-Path 'C:\Program Files\Microsoft OneDrive\OneDrive.exe')")
 Log ('appx: ' + ((Get-AppxPackage | ? { !$_.IsFramework -and $_.SignatureKind -eq 'Store' } | % Name | Sort) -join ' '))
 Log ('chay: ' + ((Get-Process | ? MainWindowTitle | % { "$($_.Name)=$($_.MainWindowTitle)" }) -join ' | '))
 Log ('desktop: ' + ((Get-ChildItem C:\Users\Public\Desktop, ([Environment]::GetFolderPath('Desktop')) | % Name) -join ' | '))

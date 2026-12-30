@@ -29,11 +29,11 @@
     {"id": "dotnet35", "name": ".NET Framework 3.5", "note": "Phần mềm đời cũ. Lấy từ file ISO", "file": "sxs", "mb": 75, "install": "netfx3"}
   ],
   "office": [
-    {"id": "o365", "name": "Microsoft 365", "product": "O365ProPlusRetail", "channel": "Current", "note": "Cần tài khoản có gói Microsoft 365", "mb": 3500},
-    {"id": "home2024", "name": "Office Home 2024", "product": "Home2024Retail", "channel": "Current", "note": "Word, Excel, PowerPoint. Cần key bản Home", "mb": 3500},
-    {"id": "hb2024", "name": "Office Home & Business 2024", "product": "HomeBusiness2024Retail", "channel": "Current", "note": "Thêm Outlook. Cần key bản Home & Business", "mb": 3500},
-    {"id": "ltsc2024", "name": "Office LTSC 2024 Pro Plus", "product": "ProPlus2024Volume", "channel": "PerpetualVL2024", "note": "Cần key doanh nghiệp (Volume)", "mb": 3500},
-    {"id": "ltsc2021", "name": "Office LTSC 2021 Pro Plus", "product": "ProPlus2021Volume", "channel": "PerpetualVL2021", "note": "Đã hết hỗ trợ. Cần key doanh nghiệp (Volume)", "mb": 3500}
+    {"id": "o365", "name": "Microsoft 365", "product": "O365ProPlusRetail", "channel": "Current", "cdn": "https://officecdn.microsoft.com/pr/492350f6-3a01-4f97-b9c0-c7c6ddf67d60/Office/Data/", "parts": ["Word", "Excel", "PowerPoint", "Outlook", "OneNote", "Access", "OneDrive"], "note": "Cần tài khoản có gói Microsoft 365", "mb": 4800},
+    {"id": "home2024", "name": "Office Home 2024", "product": "Home2024Retail", "channel": "Current", "cdn": "https://officecdn.microsoft.com/pr/492350f6-3a01-4f97-b9c0-c7c6ddf67d60/Office/Data/", "parts": ["Word", "Excel", "PowerPoint", "OneNote"], "note": "Cần key bản Home", "mb": 4800},
+    {"id": "hb2024", "name": "Office Home & Business 2024", "product": "HomeBusiness2024Retail", "channel": "Current", "cdn": "https://officecdn.microsoft.com/pr/492350f6-3a01-4f97-b9c0-c7c6ddf67d60/Office/Data/", "parts": ["Word", "Excel", "PowerPoint", "Outlook", "OneNote"], "note": "Cần key bản Home & Business", "mb": 4800},
+    {"id": "ltsc2024", "name": "Office LTSC 2024 Pro Plus", "product": "ProPlus2024Volume", "channel": "PerpetualVL2024", "cdn": "https://officecdn.microsoft.com/pr/7983BAC0-E531-40CF-BE00-FD24FE66619C/Office/Data/", "parts": ["Word", "Excel", "PowerPoint", "Outlook", "OneNote", "Access", "OneDrive"], "note": "Cần key doanh nghiệp (Volume)", "mb": 3600},
+    {"id": "ltsc2021", "name": "Office LTSC 2021 Pro Plus", "product": "ProPlus2021Volume", "channel": "PerpetualVL2021", "cdn": "https://officecdn.microsoft.com/pr/5030841D-C919-4594-8D2D-84AE4F96E58E/Office/Data/", "parts": ["Word", "Excel", "PowerPoint", "Outlook", "OneNote", "Access", "Publisher", "OneDrive"], "note": "Đã hết hỗ trợ. Cần key doanh nghiệp (Volume)", "mb": 3600}
   ],
   "tweaks": [
     {"id": "this-pc", "name": "Hiện This PC trên Desktop", "do": [{"reg": {"key": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel", "name": "{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "dword": 0}}], "recommend": true},

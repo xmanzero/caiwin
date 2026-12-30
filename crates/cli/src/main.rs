@@ -10,6 +10,7 @@
 //!       caiwin-cli drives --target C   các ổ có thể chứa file cài, kèm lý do nếu không dùng được
 //!       caiwin-cli cancel --stage D
 //!       --pick MA,MA,...   phần mềm, tuỳ chỉnh, ứng dụng rác trong danh-muc.json, làm ngay sau khi cài Windows
+//!                          Office: ltsc2024:Word+Excel+Outlook (không ghi thì cài Word, Excel, PowerPoint)
 //!       caiwin-cli list                 các mã có trong danh mục, và file nào đã có trong kho
 //!       caiwin-cli download --pick ...  tải trước vào kho
 //!       caiwin-cli apply --pick ...     làm ngay trên Windows đang chạy, không cài lại
@@ -43,7 +44,7 @@ fn run() -> Result<(), String> {
         }),
         "list" => { let (c, kho) = (store::catalog()?, store::dir()?);
             for a in &c.apps { println!("{:<16} {}{}", a.id, a.name, if store::has_app(&kho, a) { "  (có trong kho)" } else { "" }); }
-            for o in &c.office { println!("{:<16} {}{}", o.id, o.name, if store::has_office(&kho, o) { "  (có trong kho)" } else { "" }); }
+            for o in &c.office { println!("{:<16} {} [{}]{}", o.id, o.name, o.parts.join("+"), if store::has_office(&kho, o) { "  (có trong kho)" } else { "" }); }
             for (id, name) in c.tweaks.iter().map(|t| (&t.id, &t.name)).chain(c.bloat.iter().map(|b| (&b.id, &b.name))) { println!("{id:<16} {name}"); }
             Ok(()) }
         "download" | "apply" => { let c = store::catalog()?.pick(&opt.get("pick").ok_or("thiếu --pick")?.split(',').collect::<Vec<_>>())?;

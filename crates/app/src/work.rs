@@ -1,5 +1,6 @@
 //! Luồng làm việc: đọc máy, kiểm tra lựa chọn, chuẩn bị cài.
 use crate::{DiskRow, DriveRow, Item, MainWindow, PartRow, S};
+use caiwin_core::catalog::OFFICE_DEFAULT;
 use caiwin_core::unattend::{AFTER, FINISH, Unattend, check_names};
 use caiwin_setup::{backup::{self, Group}, drivers::{self, Keep}, prepare::{self, Opt, Plan}, store};
 use caiwin_winsys::{disk, machine, volume};
@@ -147,6 +148,15 @@ fn catalog(ui: &Weak<MainWindow>, c: &mut Choice) {
     offices.extend(all.office.iter().map(|o| item(&o.id, &o.name, o.note.clone(), false, false)));
     c.pick = apps.iter().chain(&tweaks).chain(&bloat).filter(|i| i.on).map(|i| i.id.as_str()).collect::<Vec<_>>().join(",");
     show(ui, move |s| { s.set_apps(model(apps)); s.set_tweaks(model(tweaks)); s.set_bloat(model(bloat)); s.set_offices(model(offices)); });
+}
+
+/// Danh sách ứng dụng của bản Office đang chọn. Đổi bản thì giữ các ô đã đánh dấu.
+pub fn office_parts(s: &S) {
+    let id = s.get_offices().row_data(s.get_office() as usize).map(|o| o.id.to_string()).unwrap_or_default();
+    let Some(o) = store::catalog().ok().and_then(|c| c.office.into_iter().find(|o| o.id == id)) else { return };
+    let mut on: Vec<String> = s.get_parts().iter().filter(|p| p.on && o.parts.contains(&p.id.to_string())).map(|p| p.id.into()).collect();
+    if on.is_empty() { on = OFFICE_DEFAULT.map(String::from).to_vec(); }
+    s.set_parts(model(o.parts.iter().map(|p| Item { id: p.into(), name: p.into(), on: on.contains(p), ..Item::default() }).collect()));
 }
 
 /// Ghi dưới từng phần mềm: có sẵn trong kho hay phải tải bao nhiêu. Tính lại câu tổng kết.

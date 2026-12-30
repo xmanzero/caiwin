@@ -16,6 +16,7 @@ fn capture(ui: &MainWindow, dir: String) {
         let Some(ui) = weak.upgrade() else { return };
         step += 1;
         if let Some(tab) = std::env::var("CAIWIN_TAB").ok().and_then(|v| v.parse().ok()) { ui.set_tab(tab); }
+        if let (true, Some(n)) = (step == wait - 1, std::env::var("CAIWIN_OFFICE").ok().and_then(|v| v.parse().ok())) { let s = ui.global::<S>(); s.set_office(n); s.invoke_office_changed(); }
         if step < wait { return; }
         if let Ok(img) = ui.window().take_snapshot() {
             let mut out = format!("P6 {} {} 255\n", img.width(), img.height()).into_bytes();
@@ -30,7 +31,10 @@ fn choice(ui: &MainWindow) -> Choice {
     let s = ui.global::<S>();
     let mut pick: Vec<String> = [s.get_apps(), s.get_tweaks(), s.get_bloat()].iter().flat_map(|l| l.iter()).filter(|i| i.on).map(|i| i.id.into()).collect();
     let copy: Vec<String> = [s.get_folders(), s.get_programs(), s.get_copy_drivers()].iter().flat_map(|l| l.iter()).filter(|i| i.on).map(|i| i.id.into()).collect();
-    pick.extend(s.get_offices().row_data(s.get_office() as usize).map(|o| String::from(o.id)).filter(|id| !id.is_empty()));
+    pick.extend(s.get_offices().row_data(s.get_office() as usize).filter(|o| !o.id.is_empty()).map(|o| {
+        let parts: Vec<_> = s.get_parts().iter().filter(|p| p.on).map(|p| p.id).collect();
+        format!("{}:{}", o.id, parts.join("+"))
+    }));
     Choice {
         iso: s.get_iso().into(), edition: s.get_edition() as u32 + 1, target: s.get_target().into(), stage: s.get_stage().into(), keep: s.get_keep(),
         drivers: s.get_drivers().into(), driver_dir: s.get_driver_dir().into(),
@@ -110,6 +114,20 @@ fn main() -> Result<(), slint::PlatformError> {
         let Some(ui) = weak.upgrade() else { return };
         let Some(d) = rfd::FileDialog::new().set_title("Chọn bản sao lưu, trong thư mục CaiWin-SaoLuu").set_parent(&ui.window().window_handle()).pick_folder() else { return };
         begin("Đang khôi phục", &|_| Task::Restore(d.clone()));
+    }});
+    s.on_office_changed({ let (weak, refresh) = (ui.as_weak(), refresh.clone()); move || {
+        if let Some(ui) = weak.upgrade() { work::office_parts(&ui.global::<S>()); }
+        refresh();
+    }});
+    s.on_part({ let (weak, refresh) = (ui.as_weak(), refresh.clone()); move |n| {
+        let Some(ui) = weak.upgrade() else { return };
+        let parts = ui.global::<S>().get_parts();
+        let Some(mut i) = parts.row_data(n as usize) else { return };
+        // Phải còn ít nhất một ứng dụng; không muốn Office thì chọn "Không cài".
+        if i.on && parts.iter().filter(|p| p.on).count() == 1 { return; }
+        i.on = !i.on;
+        parts.set_row_data(n as usize, i);
+        refresh();
     }});
     s.on_preset({ let (weak, refresh) = (ui.as_weak(), refresh.clone()); move |list, on| {
         let Some(ui) = weak.upgrade() else { return };

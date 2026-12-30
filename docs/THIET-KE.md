@@ -355,3 +355,12 @@ Chưa thử: máy BIOS thật, Windows 10, đĩa đủ 4 phân vùng, C: là ổ
 ## 18. Không ghép nhầm bản (31/12/2026)
 
 Máy Gen 12 báo `job.json hỏng: unknown field drivers`: `caiwin.exe` được mở từ `CaiWin.tmp`, nơi còn `pe-agent.exe` đời cũ chép tay. Từ nay `build.rs` của `caiwin-core` băm mã nguồn thành `CaiWinBuild:<mã>` nhúng trong mọi chương trình; `bundled()` từ chối file đi kèm khác mã, ngay ở bước kiểm tra trong Windows.
+
+## 19. Chọn từng ứng dụng Office (31/12/2026)
+
+- Nguồn: Office Deployment Tool từ `officecdn.microsoft.com/pr/wsus/setup.exe` (kiểm chữ ký "Microsoft Corporation"), rồi chính công cụ này tải bộ cài từ máy chủ Microsoft. Link công cụ nằm ở `office_tool` trong `danh-muc.json`.
+- `parts` trong `danh-muc.json` là các ứng dụng có trong từng bản. Chọn sẵn Word, Excel, PowerPoint. Dòng lệnh: `--pick ltsc2024:Word+Excel`. Phần bỏ chọn thành `ExcludeApp`.
+- Tải về kho luôn lấy cả bộ, nên đổi lựa chọn không phải tải lại; bỏ bớt ứng dụng không làm giảm dung lượng tải.
+- OneDrive trước đây đi kèm Office và cài lại sau khi đã gỡ ở phần ứng dụng rác; nay mặc định không cài.
+- `danh-muc.json` tự sửa từ bản trước phải thêm `parts` cho từng bản Office.
+- **Tải nhanh:** máy chủ Microsoft giới hạn tốc độ từng kết nối (đo được 2-5 MB/s), nên `fast_office` tự tải 3 file `stream.*.dat` bằng 16 kết nối vào đúng chỗ, rồi mới chạy công cụ Office. Công cụ kiểm lại mọi file, tự sửa file hỏng (đã thử làm hỏng 4 byte) và tải phần còn thiếu, nên bước tải nhanh lỗi thì vẫn cài được. Máy Gen 12: LTSC 2024 từ 505 giây còn 115 giây, từng file giống hệt; Home 2024 (4,8 GB) 147 giây.

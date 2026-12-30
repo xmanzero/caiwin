@@ -26,7 +26,7 @@ pub fn rows(c: &Catalog) -> Vec<Row> {
     out.extend(c.bloat.iter().map(|b| row(&b.id, "Gỡ ứng dụng", &b.name)));
     out.extend(c.restore.iter().flat_map(|r| &r.items).map(|i| row(&restore_id(&i.id), "Khôi phục", &i.name)));
     out.extend(c.apps.iter().map(|a| row(&a.id, "Phần mềm", &a.name)));
-    out.extend(c.office.iter().map(|o| row(&o.id, "Phần mềm", &o.name)));
+    out.extend(c.office.iter().map(|o| row(&o.id, "Phần mềm", &format!("{} ({})", o.name, o.chosen.join(", ")))));
     out
 }
 

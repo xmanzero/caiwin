@@ -1,6 +1,6 @@
 //! Kho phần mềm: thư mục `kho` cạnh chương trình. Có file thì dùng, thiếu thì tải từ link chính hãng rồi giữ lại cho lần sau.
 use caiwin_core::catalog::{App, CATALOG_FILE, Catalog, Install, Office, Tool};
-use std::{fs, path::{Path, PathBuf}, process::Stdio, thread::sleep, time::Duration};
+use std::{fs, io::Read, os::windows::fs::FileExt, path::{Path, PathBuf}, process::Stdio, sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed}, thread::sleep, time::Duration};
 
 type Step<T = ()> = Result<T, String>;
 /// Báo việc đang làm và tỉ lệ 0..1; trả về false để dừng.
@@ -106,12 +106,102 @@ fn trusted(file: &Path, t: &Tool) -> Step {
     if got == want { Ok(()) } else { Err(format!("chữ ký số không đúng nhà phát hành (cần \"{want}\", được \"{got}\")")) }
 }
 
+/// Phiên bản mới nhất ghi trong v64.cab của kênh.
+fn office_version(xml: &str) -> Option<&str> {
+    let v = xml.split("I640Version=\"").nth(1)?.split('"').next()?;
+    (!v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.')).then_some(v)
+}
+
+fn curl(args: &[&str], url: &str) -> std::process::Command {
+    let mut c = crate::hidden("curl.exe");
+    c.args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--ssl-revoke-best-effort", "--connect-timeout", "20", "--speed-limit", "2000", "--speed-time", "30"]).args(args).arg(url).stderr(Stdio::null());
+    c
+}
+
+/// Tải trước các file lớn của Office bằng nhiều kết nối: máy chủ Microsoft giới hạn tốc độ từng kết nối.
+/// Trả về thư mục phiên bản đã tải.
+fn fast_office(to: &Path, o: &Office, label: &str, report: Report) -> Step<PathBuf> {
+    let base = o.cdn.as_ref().ok_or("không có cdn")?;
+    let text = |e: std::io::Error| e.to_string();
+    let temp = to.join("tam");
+    fs::create_dir_all(&temp).map_err(text)?;
+    let cab = temp.join("v64.cab");
+    let version = || -> Step<String> {
+        if !curl(&["-o", &cab.to_string_lossy()], &format!("{base}v64.cab")).status().map_err(text)?.success() { return Err("không tải được v64.cab".into()); }
+        crate::hidden("expand.exe").arg(&cab).arg("-F:VersionDescriptor.xml").arg(&temp).stdout(Stdio::null()).status().map_err(text)?;
+        office_version(&String::from_utf8_lossy(&fs::read(temp.join("VersionDescriptor.xml")).map_err(text)?)).map(String::from).ok_or("không đọc được phiên bản".into())
+    }();
+    let _ = fs::remove_dir_all(&temp);
+    let version = version?;
+    let dir = to.join("Office\\Data").join(&version);
+    fs::create_dir_all(&dir).map_err(text)?;
+    let mut files = Vec::new();
+    for name in ["stream.x64.x-none.dat", "stream.x64.x-none.arm64x.dat", "stream.x64.en-us.dat"] {
+        let url = format!("{base}{version}/{name}");
+        let head = curl(&["-I"], &url).output().map_err(text)?;
+        let head = String::from_utf8_lossy(&head.stdout).to_ascii_lowercase();
+        if let Some(size) = head.lines().rev().find_map(|l| l.strip_prefix("content-length:")?.trim().parse::<u64>().ok()) { files.push((url, dir.join(name), size)); }
+    }
+    let total = files.iter().map(|f| f.2).sum::<u64>();
+    if total == 0 { return Err("không có file nào".into()); }
+    let got = parallel(&files, &|done| report(label, (done as f32 / total as f32).min(0.99)));
+    // File tải dở có đủ dung lượng nhưng thiếu ruột: không để lại.
+    if got.is_err() { for f in &files { let _ = fs::remove_file(&f.1); } }
+    got.map(|_| dir)
+}
+
+/// Chia mọi file thành từng khúc, nhiều luồng cùng tải và ghi vào đúng chỗ.
+fn parallel(files: &[(String, PathBuf, u64)], tick: &dyn Fn(u64) -> bool) -> Step {
+    const PART: u64 = 32 * MB;
+    const WORKERS: usize = 16;
+    let mut jobs = Vec::new();
+    for (url, path, size) in files {
+        let f = fs::File::create(path).map_err(|e| format!("tạo {}: {e}", path.display()))?;
+        f.set_len(*size).map_err(|e| format!("không đủ chỗ cho {}: {e}", path.display()))?;
+        let f = std::sync::Arc::new(f);
+        jobs.extend((0..size.div_ceil(PART)).map(|i| (url, f.clone(), i * PART, ((i + 1) * PART).min(*size))));
+    }
+    let (next, done, stop, failed) = (AtomicUsize::new(0), AtomicU64::new(0), AtomicBool::new(false), AtomicBool::new(false));
+    let part = |url: &str, file: &fs::File, from: u64, end: u64| -> bool {
+        let Ok(mut child) = curl(&["-r", &format!("{from}-{}", end - 1)], url).stdout(Stdio::piped()).spawn() else { return false };
+        let (mut at, mut buf) = (from, vec![0u8; 256 << 10]);
+        if let Some(mut out) = child.stdout.take() {
+            while let Ok(n @ 1..) = out.read(&mut buf) {
+                // Dài hơn đã hỏi: máy chủ bỏ qua khoảng byte, ghi tiếp sẽ đè sang khúc khác.
+                if stop.load(Relaxed) || at + n as u64 > end || file.seek_write(&buf[..n], at).ok() != Some(n) { let _ = child.kill(); break; }
+                at += n as u64;
+                done.fetch_add(n as u64, Relaxed);
+            }
+        }
+        let ok = child.wait().is_ok_and(|s| s.success()) && at == end;
+        if !ok { done.fetch_sub(at - from, Relaxed); }
+        ok
+    };
+    std::thread::scope(|s| {
+        let all: Vec<_> = (0..WORKERS).map(|_| s.spawn(|| while let Some((url, file, from, end)) = jobs.get(next.fetch_add(1, Relaxed)) {
+            if stop.load(Relaxed) { return; }
+            if !(0..4).any(|n| { if n > 0 { sleep(Duration::from_secs(n)); } !stop.load(Relaxed) && part(url, file, *from, *end) }) && !stop.swap(true, Relaxed) { failed.store(true, Relaxed); }
+        })).collect();
+        while !all.iter().all(|t| t.is_finished()) {
+            if !tick(done.load(Relaxed)) { stop.store(true, Relaxed); }
+            sleep(Duration::from_millis(250));
+        }
+    });
+    if failed.load(Relaxed) { return Err("mất kết nối khi đang tải".into()); }
+    if stop.load(Relaxed) { return Err(STOPPED.into()); }
+    Ok(())
+}
+
 fn fetch_office(kho: &Path, o: &Office, t: &Tool, report: Report) -> Step {
     let to = kho.join(office_dir(o));
     fs::create_dir_all(&to).map_err(|e| format!("tạo {}: {e}", to.display()))?;
     let xml = to.join("tai.xml");
-    fs::write(&xml, o.config(&to.to_string_lossy())).map_err(|e| format!("ghi {}: {e}", xml.display()))?;
-    let label = format!("Đang tải {}", o.name);
+    let full = Office { chosen: Vec::new(), ..o.clone() };
+    fs::write(&xml, full.config(&to.to_string_lossy())).map_err(|e| format!("ghi {}: {e}", xml.display()))?;
+    let mut label = format!("Đang tải {}", o.name);
+    // Công cụ Office kiểm lại mọi file có sẵn và tự tải phần thiếu hoặc hỏng, nên bước này lỗi cũng không sao.
+    let ahead = match fast_office(&to, o, &label, report) { Err(e) if e == STOPPED => return Err(e), r => r.ok() };
+    if ahead.is_some() { label = format!("Đang kiểm tra {}", o.name); }
     let child = crate::hidden(&kho.join(&t.file).to_string_lossy()).arg("/download").arg(&xml).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("công cụ cài Office: {e}"))?;
     let total = (u64::from(o.mb) * MB) as f32;
     let mut ticks = 0u32;
@@ -120,6 +210,8 @@ fn fetch_office(kho: &Path, o: &Office, t: &Tool, report: Report) -> Step {
     // Công cụ này có thể trả mã 0 mà chưa tải gì.
     let got = crate::drivers::size(&to)?;
     if code != 0 || got < 500 * MB { return Err(format!("không tải được {} (mã {code}, được {} MB). Kiểm tra mạng, hoặc bỏ chọn Office", o.name, got / MB)); }
+    // Công cụ chọn phiên bản khác với bản tải trước: bỏ bản thừa, không thì tốn gấp đôi chỗ.
+    if let Some(d) = ahead.filter(|d| !d.join("i640.cab").is_file()) { fs::remove_dir_all(d).map_err(|e| e.to_string())?; }
     fs::write(to.join(DONE), "").map_err(|e| e.to_string())
 }
 
@@ -148,4 +240,27 @@ pub fn copy(c: &Catalog, to: &Path, sxs: Option<&Path>, report: Report) -> Step 
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::office_version;
+    #[test] fn doc_phien_ban_office() {
+        assert_eq!(office_version(r#"<Available Build="1" I320Version="16.0.1.2" I640Version="16.0.17932.21236" />"#), Some("16.0.17932.21236"));
+        assert_eq!(office_version(r#"I640Version="..\..\x""#), None);
+        assert_eq!(office_version("khong co"), None);
+    }
+    // Cần mạng: cargo test -p caiwin-cli --lib -- --ignored
+    #[test] #[ignore] fn tai_nhieu_ket_noi_dung_va_link_hong() {
+        use super::{MB, STOPPED, parallel};
+        use std::{path::PathBuf, time::Instant};
+        let to = std::env::temp_dir().join(format!("caiwin-tai-{}.dat", std::process::id()));
+        let file = |url: &str| [(url.to_string(), PathBuf::from(&to), 1000 * MB)];
+        let good = "https://officecdn.microsoft.com/pr/7983BAC0-E531-40CF-BE00-FD24FE66619C/Office/Data/16.0.17932.21236/stream.x64.x-none.dat";
+        assert_eq!(parallel(&file(good), &|done| done < 20 * MB).unwrap_err(), STOPPED);
+        let start = Instant::now();
+        assert_eq!(parallel(&file("https://officecdn.microsoft.com/khong-co"), &|_| true).unwrap_err(), "mất kết nối khi đang tải");
+        assert!(start.elapsed().as_secs() < 60);
+        std::fs::remove_file(&to).unwrap();
+    }
 }
