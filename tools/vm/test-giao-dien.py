@@ -5,7 +5,7 @@ Phần mềm khuyên dùng (và .NET 3.5) được tải trong Windows cũ; sau 
 Trước khi cài, dữ liệu mẫu (Desktop, Zalo, Chrome) được sao lưu sang E:, Windows mới phải tự khôi phục."""
 import json, os, re, subprocess, sys, time
 from PIL import Image
-from vmlib import ROOT, STAGE_OFF, STAGE_SIZE, VM
+from vmlib import BASE, ROOT, STAGE_OFF, STAGE_SIZE, VM
 
 ISO = f"{ROOT}/tmpb/iso-disk.raw"
 PS = r"""
@@ -71,7 +71,7 @@ def click(vm, x, y):
     for down in (True, False):
         qmp(vm, {"execute": "input-send-event", "arguments": {"events": [{"type": "btn", "data": {"down": down, "button": "left"}}]}}); time.sleep(0.15)
 
-vm = VM("giao-dien", base=f"{ROOT}/base", extra=["-drive", f"file={ISO},format=raw,if=none,id=iso,snapshot=on", "-device", "nvme,serial=ISO,drive=iso", "-device", "qemu-xhci", "-device", "usb-tablet", "-netdev", "user,id=n0", "-device", "e1000e,netdev=n0,id=nic0"]); checks = {}
+vm = VM("giao-dien", base=BASE, extra=["-drive", f"file={ISO},format=raw,if=none,id=iso,snapshot=on", "-device", "nvme,serial=ISO,drive=iso", "-device", "qemu-xhci", "-device", "usb-tablet", "-netdev", "user,id=n0", "-device", "e1000e,netdev=n0,id=nic0"]); checks = {}
 def put(src, dst): vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", src, "CaiWin.tmp/" + dst)
 def text(name, body):
     path = f"{ROOT}/tmpb/gd-{name}"; open(path, "w", newline="").write(body.replace("\n", "\r\n")); return path

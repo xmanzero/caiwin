@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tab 2 trên Windows đã cài: tạo dữ liệu mẫu, sao lưu sang D:, xoá bản gốc, khôi phục, so từng file. Kèm các tình huống xấu."""
 import sys
-from vmlib import ROOT, STAGE_OFF, STAGE_SIZE, VM
+from vmlib import BASE, ROOT, STAGE_OFF, STAGE_SIZE, VM
 PS = r"""
 $OutputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $d = 'D:\CaiWin.tmp'; $cli = "$d\caiwin-cli.exe"; $U = $env:USERPROFILE
@@ -71,7 +71,7 @@ ping -n 15 127.0.0.1 >nul
 schtasks /create /f /tn sc /sc once /st 00:00 /ru KyThuat /it /rl highest /tr "powershell -NoProfile -ExecutionPolicy Bypass -File D:\CaiWin.tmp\sl.ps1"
 schtasks /run /tn sc
 """
-vm = VM("sao-luu", base=f"{ROOT}/base"); ok = False
+vm = VM("sao-luu", base=BASE); ok = False
 try:
     for f, body in (("test.cmd", CMD), ("sl.ps1", "\ufeff" + PS)):
         path = f"{vm.d}/{f}"; open(path, "w", newline="", encoding="utf-8").write(body.replace("\n", "\r\n"))

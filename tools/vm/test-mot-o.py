@@ -3,7 +3,7 @@
 D: của máy ảo chỉ để điều khiển bài thử, caiwin không dùng tới.
 Dùng: test-mot-o.py binh-thuong | truoc-xoa | sau-format | sau-boot | dang-don | huy | giu-lai"""
 import json, re, sys
-from vmlib import ROOT, STAGE_OFF, STAGE_SIZE, VM
+from vmlib import BASE, ROOT, STAGE_OFF, STAGE_SIZE, VM
 
 CUT = {"truoc-xoa": "] start", "sau-format": "format-ok", "sau-boot": "boot-ok", "dang-don": "don bat-dau"}
 case = sys.argv[1]
@@ -41,7 +41,7 @@ class OneDisk(VM):
 
 LABEL = re.compile(r"CAIWIN +NTFS")  # không khớp tên máy CAIWIN-TEST
 NEW = ""; OLD_IDS = set()
-vm = OneDisk("mot-o-" + case, base=f"{ROOT}/base"); checks = {}
+vm = OneDisk("mot-o-" + case, base=BASE); checks = {}
 # ổ C: là phân vùng lớn nhất
 first = VM.parts(vm); C = max(first, key=lambda p: p[1]); OLD_IDS = {p[2] for p in first}
 def put(src, dst): vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", src, "CaiWin.tmp/" + dst)

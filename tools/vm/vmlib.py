@@ -3,7 +3,9 @@ import fcntl, json, os, shutil, signal, socket, subprocess, tempfile, time
 
 ROOT = "/fast/caiwin"
 OV = "/usr/share/OVMF/"
-STAGE_OFF, STAGE_SIZE, DECOY_OFF, DECOY_SIZE = map(int, open(f"{ROOT}/disk/layout.txt").read().split())
+# DIA=-mbr: máy BIOS, có System Reserved riêng. DIA=-mbr1: máy BIOS, file khởi động nằm chung ổ C:. Trống: UEFI.
+DIA = os.environ.get("DIA", ""); DISK = f"{ROOT}/disk{DIA}"; BASE = f"{ROOT}/base{DIA}"
+STAGE_OFF, STAGE_SIZE, DECOY_OFF, DECOY_SIZE = map(int, open(f"{DISK}/layout.txt").read().split())
 
 
 class VM:
@@ -13,15 +15,15 @@ class VM:
 
     def __init__(self, name, secure=True, base=None, bus="nvme", extra=()):
         """base: thư mục có win.qcow2 + vars.fd của một Windows đã cài sẵn. bus="virtio-blk-pci": ổ mà WinPE không tự nhận."""
-        self.d = f"{ROOT}/vm/{name}"; self.name = name; self.bus = bus; self.extra = list(extra); self.t0 = time.time()
+        name += DIA; self.d = f"{ROOT}/vm/{name}"; self.name = name; self.bus = "ide-hd" if DIA and bus == "nvme" else bus; self.extra = list(extra); self.t0 = time.time()
         # Không cho hai lượt cùng tên chạy một lúc: chúng sẽ đè đĩa và nhật ký của nhau.
         os.makedirs(f"{ROOT}/vm", exist_ok=True); self.lock = open(f"{ROOT}/vm/{name}.lock", "w")
         fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         shutil.rmtree(self.d, ignore_errors=True); os.makedirs(self.d)
         self.code = "OVMF_CODE_4M.ms.fd" if secure else "OVMF_CODE_4M.fd"
-        shutil.copy(f"{base}/vars.fd" if base else OV + self.code.replace("CODE", "VARS"), self.d + "/vars.fd")
+        shutil.copy(f"{base}/vars.fd" if base and not DIA else OV + self.code.replace("CODE", "VARS"), self.d + "/vars.fd")
         self.disk = self.d + "/disk.qcow2"
-        for src, fmt, out in ((f"{base}/win.qcow2", "qcow2", self.disk) if base else (f"{ROOT}/disk/base.raw", "raw", self.disk), (f"{ROOT}/pe/boot.img", "raw", self.d + "/boot.qcow2")):
+        for src, fmt, out in ((f"{base}/win.qcow2", "qcow2", self.disk) if base else (f"{DISK}/base.raw", "raw", self.disk), (f"{ROOT}/pe/boot.img", "raw", self.d + "/boot.qcow2")):
             subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", src, "-F", fmt, out], check=True)
         self.tpmdir = tempfile.mkdtemp(prefix="caiwin-tpm-")  # AppArmor chỉ cho swtpm ghi ở /tmp
         self.p = None
@@ -57,6 +59,9 @@ class VM:
              "-drive", f"file={self.disk},if=none,id=t,discard=unmap", "-device", f"{self.bus},drive=t,serial=DISK,bootindex=1", *self.extra,
              "-chardev", f"socket,id=tpm,path={self.tpmdir}/sock", "-tpmdev", "emulator,id=tpm0,chardev=tpm", "-device", "tpm-crb,tpmdev=tpm0",
              "-display", "none", "-vga", "std", "-nic", "none", "-qmp", f"unix:{self.d}/qmp.sock,server=on,wait=off"]
+        if DIA and not pe:  # máy cũ: SeaBIOS, không TPM, không UEFI
+            a = [x for i, x in enumerate(a) if "pflash" not in x and not (x == "-drive" and "pflash" in a[i + 1]) and not (x == "-global" and "pflash" in a[i + 1])]
+            i = a.index("-chardev"); del a[i:i + 6]
         if pe or no_reboot: a += ["-no-reboot"]
         if pe: a += ["-drive", f"file={self.d}/boot.qcow2,if=none,id=b", "-device", "nvme,drive=b,serial=BOOT,bootindex=0"]
         self.p = subprocess.Popen(a)
@@ -117,10 +122,10 @@ class VM:
     def parts(self):
         """Bảng phân vùng hiện tại: [(offset, size, partition_guid)]."""
         t = json.loads(self.on_part(0, 0, "ro", "sfdisk", "-J", "@"))["partitiontable"]
-        return sorted((p["start"] * 512, p["size"] * 512, p["uuid"]) for p in t["partitions"])
+        return sorted((p["start"] * 512, p["size"] * 512, p.get("uuid") or p["node"].rsplit("part", 1)[1]) for p in t["partitions"] if p["type"] not in ("5", "f"))
 
     def log(self): return self.read("CaiWin.tmp/caiwin.log")
-    def decoy_ok(self): return self.read("CaiWin.tmp/moi.txt", DECOY_OFF, DECOY_SIZE) == open(f"{ROOT}/disk/moi.txt").read()
+    def decoy_ok(self): return self.read("CaiWin.tmp/moi.txt", DECOY_OFF, DECOY_SIZE) == open(f"{DISK}/moi.txt").read()
 
     def close(self):
         if self.p: self.power_cut()  # cả khi QEMU đã thoát: còn swtpm phải dọn

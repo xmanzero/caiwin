@@ -4,9 +4,12 @@ set -euo pipefail
 cd /fast/caiwin/pe
 cp --reflink=auto iso-files/sources/boot.wim boot-new.wim
 # wpeinit nhận thiết bị cắm-là-chạy trước khi agent chạy
-printf '[LaunchApps]\r\n%%SYSTEMROOT%%\\System32\\wpeinit.exe\r\n%%SYSTEMDRIVE%%\\caiwin\\pe-agent.exe\r\n' > winpeshl.ini
+printf '[LaunchApps]\r\n%%SYSTEMROOT%%\\System32\\wpeinit.exe\r\n%%SYSTEMROOT%%\\System32\\cmd.exe, /c %%SYSTEMDRIVE%%\\caiwin\\mbr.cmd\r\n%%SYSTEMDRIVE%%\\caiwin\\pe-agent.exe\r\n' > winpeshl.ini
+# Đĩa MBR trắng chưa có mã khởi động: chỉ dùng khi tạo Windows gốc cho máy ảo BIOS
+printf '@for %%%%d in (C D E F G H I) do @if exist %%%%d:\\CaiWin.tmp\\sysres.txt bootsect /nt60 %%%%d: /mbr /force\r\n' > mbr.cmd
 wimlib-imagex update boot-new.wim 2 <<CMD
 add pe-agent.exe /caiwin/pe-agent.exe
+add mbr.cmd /caiwin/mbr.cmd
 add winpeshl.ini /Windows/System32/winpeshl.ini
 CMD
 rm -f boot.img; truncate -s 1200M boot.img

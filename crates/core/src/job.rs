@@ -14,8 +14,9 @@ pub struct Job {
     pub id: String,
     /// Phân vùng sẽ bị XOÁ SẠCH để cài Windows.
     pub target: PartitionRef,
-    /// Phân vùng EFI. Không format, chỉ ghi file khởi động.
-    pub efi: PartitionRef,
+    /// Phân vùng khởi động: EFI, hoặc phân vùng active của máy BIOS cũ. Trên MBR có thể chính là phân vùng cài.
+    #[serde(alias = "efi")]
+    pub boot: PartitionRef,
     pub image: Image,
     /// Tên file unattend trong vùng tạm.
     pub unattend: Option<String>,
@@ -59,8 +60,9 @@ impl Job {
         if head.version != JOB_VERSION { return Err(format!("job.json phiên bản {} không hỗ trợ", head.version)); }
         let job: Job = serde_json::from_str(text).map_err(|e| format!("job.json hỏng: {e}"))?;
         if job.id.is_empty() { return Err("job.json thiếu mã lần cài".into()); }
-        if job.target == job.efi { return Err("phân vùng cài trùng phân vùng EFI".into()); }
-        if job.temp_stage.as_ref().is_some_and(|t| t.partition == job.target || t.partition == job.efi || t.shrunk_mb == 0) { return Err("vùng tạm không hợp lệ".into()); }
+        if job.target == job.boot && !job.target.id.is_mbr() { return Err("phân vùng cài trùng phân vùng EFI".into()); }
+        if job.target.id.is_mbr() != job.boot.id.is_mbr() { return Err("phân vùng cài và phân vùng khởi động khác kiểu".into()); }
+        if job.temp_stage.as_ref().is_some_and(|t| t.partition == job.target || t.partition == job.boot || t.shrunk_mb == 0) { return Err("vùng tạm không hợp lệ".into()); }
         if job.image.index == 0 || job.image.sha256.len() != 64 { return Err("thông tin image không hợp lệ".into()); }
         if !plain_name(&job.image.file) || !job.unattend.as_deref().is_none_or(plain_name) || !job.drivers.iter().chain(&job.carry).all(|d| plain_name(d)) { return Err("tên file trong job.json không hợp lệ".into()); }
         Ok(job)
@@ -112,6 +114,11 @@ mod tests {
     }
     #[test] fn tu_choi_phien_ban_la() { assert!(Job::parse(&json(2, "E", "install.wim")).unwrap_err().contains("phiên bản 2")); }
     #[test] fn tu_choi_target_trung_efi() { assert!(Job::parse(&json(1, "W", "install.wim")).is_err()); }
+    #[test] fn mbr_duoc_khoi_dong_tu_chinh_o_cai() {
+        let mbr = |t: String| t.replace(r#""style":"gpt","disk_guid":"D","partition_guid":"W""#, r#""style":"mbr","disk_signature":7"#);
+        assert!(Job::parse(&mbr(json(1, "W", "install.wim"))).is_ok());
+        assert!(Job::parse(&mbr(json(1, "E", "install.wim"))).is_err()); // ổ cài MBR, khởi động GPT
+    }
     #[test] fn tu_choi_duong_dan_ra_ngoai() {
         for f in ["..\\\\x.wim", "C:x.wim", "a/b.wim", ".."] { assert!(Job::parse(&json(1, "E", f)).is_err(), "{f}"); }
     }

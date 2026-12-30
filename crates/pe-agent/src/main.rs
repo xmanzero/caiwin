@@ -30,7 +30,7 @@ fn main() -> ExitCode {
         let result = install::wait_for(Stage::open).map_err(|e| install::Failure {
             message: if loaded.is_empty() { e } else { format!("{e} ({})", loaded.join("; ")) }, committed: false }).and_then(|s| {
             let s = STAGE.get_or_init(|| Arc::new(s));
-            s.log(&format!("start winpe={} secureboot={:?}", caiwin_winsys::machine::is_winpe(), caiwin_winsys::machine::secure_boot()));
+            s.log(&format!("start winpe={} secureboot={:?} {}", caiwin_winsys::machine::is_winpe(), caiwin_winsys::machine::secure_boot(), caiwin_core::BUILD));
             for line in &loaded { s.log(line); }
             install::run(s, &show)
         });

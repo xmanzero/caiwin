@@ -24,7 +24,9 @@ pub struct Plan {
     keep_stage: bool,
     /// Bộ cài nằm trên ổ sẽ bị xoá: phải báo người dùng.
     source_lost: bool,
-    target: Partition, efi: Partition,
+    target: Partition,
+    /// EFI, hoặc phân vùng active của máy BIOS cũ (có thể chính là ổ cài).
+    boot: Partition,
     source: Source, index: u32, edition: String, agent: PathBuf, unattend: Option<PathBuf>,
     keep: Keep, extra: Option<PathBuf>,
     need: u64, files: u64, free: u64,
@@ -100,12 +102,34 @@ pub type Report<'a> = &'a dyn Fn(&str, f32) -> bool;
 /// File đi kèm, nằm cạnh chương trình.
 fn bundled(name: &str) -> Step<PathBuf> {
     let p = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name(name);
-    if p.is_file() { Ok(p) } else { Err(format!("thiếu {name} cạnh chương trình")) }
+    if !p.is_file() { return Err(format!("thiếu {name} cạnh chương trình")); }
+    // WinPE chạy pe-agent của bản khác thì không đọc được kế hoạch, và chỉ báo lỗi sau khi máy đã khởi động lại.
+    if name.ends_with(".exe") && !caiwin_core::same_build(&fs::read(&p).map_err(|e| format!("đọc {name}: {e}"))?) {
+        return Err(format!("{} khác bản với chương trình đang chạy. Hãy chép lại cả thư mục caiwin", p.display()));
+    }
+    Ok(p)
 }
 
 fn partition_of(all: &[Partition], letter: char) -> Step<Partition> {
     let v = volume::from_letter(letter).map_err(|e| format!("ổ {letter}: {e}"))?;
     all.iter().find(|p| volume::is_on(&v, p)).cloned().ok_or(format!("ổ {letter}: không nằm trọn trên một phân vùng thường"))
+}
+
+/// Phân vùng mà Windows đang chạy dùng để khởi động. Phải nằm trên đĩa cài, vì WinPE và Windows mới đều khởi động từ đó.
+fn boot_partition(all: &[Partition], target: &Partition) -> Step<Partition> {
+    let mbr = target.reference.id.is_mbr();
+    match (machine::is_bios(), mbr) {
+        (true, false) => return Err("máy khởi động kiểu BIOS cũ (Legacy) nhưng đĩa cài là GPT, Windows cài lên sẽ không khởi động được".into()),
+        (false, true) => return Err("máy khởi động kiểu UEFI nhưng đĩa cài là MBR, Windows cài lên sẽ không khởi động được".into()),
+        _ => {}
+    }
+    let found: Vec<_> = all.iter().filter(|p| p.boots && p.disk_number == target.disk_number).collect();
+    let [boot] = found[..] else { return Err(format!("đĩa cài cần đúng 1 phân vùng {}, tìm thấy {}", if mbr { "khởi động (active)" } else { "EFI" }, found.len())); };
+    let device = volume::find(boot).and_then(|v| volume::device(&v));
+    if let (Some(now), Some(have)) = (machine::system_device(), device) {
+        if !now.eq_ignore_ascii_case(&have) { return Err("file khởi động của máy nằm trên đĩa khác với đĩa cài. Hãy rút bớt đĩa hoặc chọn đúng ổ Windows đang chạy".into()); }
+    }
+    Ok(boot.clone())
 }
 
 pub fn on_drive(path: &Path, letter: char) -> bool {
@@ -142,9 +166,11 @@ impl Plan {
         let target = partition_of(&all, target_letter)?;
         // Kiểm tra sớm, chưa tính dung lượng.
         if let Some(l) = stage_letter { if let Some(why) = drive(&all, l, target_letter)?.problem(0) { return Err(format!("ổ {l}: không chứa được file cài: {why}")); } }
-        let efis: Vec<_> = all.iter().filter(|p| p.is_efi && p.disk_number == target.disk_number).collect();
-        let [efi] = efis[..] else { return Err(format!("đĩa cài cần đúng 1 phân vùng EFI, tìm thấy {}", efis.len())); };
+        let boot = boot_partition(&all, &target)?;
+        if let Some(l) = stage_letter { if partition_of(&all, l)?.reference == boot.reference { return Err(format!("ổ {l}: đang chứa file khởi động của máy, hãy chọn ổ khác")); } }
+        if stage_letter.is_none() && disk::is_full(target.disk_number) { return Err("đĩa kiểu cũ (MBR) đã đủ 4 phân vùng, không tạo thêm ổ cài đặt được. Hãy dùng ổ khác hoặc USB".into()); }
         let (source, agent) = (Source::new(opt)?, bundled("pe-agent.exe")?);
+        bundled("caiwin-cli.exe")?;
         let index = opt.get("index").and_then(|v| v.parse().ok()).filter(|&n| n > 0).ok_or("--index phải là số từ 1")?;
         let images = Wim::open(&source.image)?.images()?;
         let chosen = images.into_iter().find(|i| i.index == index).ok_or(format!("bộ cài không có bản số {index}"))?;
@@ -173,7 +199,7 @@ impl Plan {
         let free = volume::free_bytes(&format!("{disk}:\\")).map_err(|e| e.to_string())?;
         if free < need + download + if stage_letter.is_none() { 2 * SPARE } else { 0 } { return Err(format!("ổ {disk}: cần {} MB, chỉ trống {} MB", (need + download) >> 20, free >> 20)); }
         let source_lost = opt.get("iso").or(opt.get("image")).is_some_and(|p| Path::new(p).canonicalize().is_ok_and(|p| on_drive(&p, target_letter)));
-        Ok(Self { target_letter, stage_letter, keep_stage, source_lost, target, efi: efi.clone(), source, index, edition, agent, unattend, keep, extra, need, files, free, chosen, payload })
+        Ok(Self { target_letter, stage_letter, keep_stage, source_lost, target, boot, source, index, edition, agent, unattend, keep, extra, need, files, free, chosen, payload })
     }
 
     /// Mọi bước đều có thể huỷ; hẹn khởi động là bước cuối cùng.
@@ -254,7 +280,9 @@ impl Plan {
         let entry = add_boot(&dir, letter)?;
         let id = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos().to_string();
         let job = Job {
-            version: JOB_VERSION, id, target: target.reference.clone(), efi: self.efi.reference.clone(),
+            version: JOB_VERSION, id, target: target.reference.clone(), 
+            // Thu nhỏ ổ cài thì tham chiếu của nó đổi theo.
+            boot: if self.boot.reference == self.target.reference { target.reference.clone() } else { self.boot.reference.clone() },
             image: Image { file: "install.wim".into(), index: self.index, sha256 },
             unattend: self.unattend.as_ref().map(|_| "unattend.xml".into()), drivers: sets, carry, temp_stage: temp.filter(|_| !self.keep_stage).cloned(), pe_boot_entry: Some(entry.clone()),
         };
@@ -287,7 +315,8 @@ impl fmt::Display for Plan {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let gb = |b: u64| b as f64 / (1u64 << 30) as f64;
         writeln!(f, "SẼ XOÁ SẠCH ổ {}: ({:.1} GB, đĩa {})", self.target_letter, gb(self.target.reference.size), self.target.disk_number)?;
-        writeln!(f, "EFI: {} MB, đĩa {}", self.efi.reference.size >> 20, self.efi.disk_number)?;
+        let kind = if self.boot.reference.id.is_mbr() { "BIOS cũ" } else { "UEFI" };
+        if self.boot.reference == self.target.reference { writeln!(f, "Khởi động: {kind}, file khởi động nằm chung ổ {}:", self.target_letter)?; } else { writeln!(f, "Khởi động: {kind}, phân vùng {} MB, đĩa {}", self.boot.reference.size >> 20, self.boot.disk_number)?; }
         writeln!(f, "File cài: {} (bản số {}: {})", self.source.image.display(), self.index, self.edition)?;
         if self.source_lost { writeln!(f, "CHÚ Ý: file bộ cài đang nằm trên ổ {}:, file này sẽ mất sau khi cài", self.target_letter)?; }
         writeln!(f, "Driver: {}{}", self.keep.label(), self.extra.as_ref().map(|d| format!(", thêm {}", d.display())).unwrap_or_default())?;
@@ -445,7 +474,8 @@ fn add_boot(dir: &Path, letter: char) -> Step<String> {
     bcd(&["/set", &ram, "ramdisksdidevice", &format!("partition={letter}:")])?;
     bcd(&["/set", &ram, "ramdisksdipath", &format!("\\{STAGE_DIR}\\boot.sdi")])?;
     let device = format!("ramdisk=[{letter}:]\\{STAGE_DIR}\\boot.wim,{ram}");
-    for (k, v) in [("device", device.as_str()), ("osdevice", &device), ("path", "\\windows\\system32\\boot\\winload.efi"),
+    let loader = if machine::is_bios() { "\\windows\\system32\\boot\\winload.exe" } else { "\\windows\\system32\\boot\\winload.efi" };
+    for (k, v) in [("device", device.as_str()), ("osdevice", &device), ("path", loader),
         ("systemroot", "\\windows"), ("winpe", "yes"), ("detecthal", "yes")] { bcd(&["/set", &os, k, v])?; }
     Ok(os)
 }
@@ -458,7 +488,7 @@ fn remove_boot(dir: &Path) -> Step {
         if bcd(&["/enum", id, "/v"]).is_ok_and(|t| guid_in(&t).is_some()) { bcd(&["/delete", id])?; }
     }
     // BCD nằm trong bộ nhớ đệm: phải xuống đĩa trước khi quên các GUID, không thì mất điện sẽ để sót mục WinPE.
-    for p in disk::partitions().iter().filter(|p| p.is_efi) {
+    for p in disk::partitions().iter().filter(|p| p.boots) {
         if let Some(v) = volume::find(p) { volume::flush(&v).map_err(|e| format!("ghi BCD xuống đĩa: {e}"))?; }
     }
     remove(&ids)

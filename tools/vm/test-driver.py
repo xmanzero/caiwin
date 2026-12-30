@@ -4,7 +4,7 @@ Dùng: test-driver.py nen          tạo Windows cũ chạy trên đĩa virtio (
       test-driver.py co-driver    driver được sao lưu: phải cài xong và vào Desktop
       test-driver.py khong-driver đối chứng: WinPE không thấy ổ, phải tự về Windows cũ, không xoá gì"""
 import os, shutil, sys
-from vmlib import ROOT, STAGE_OFF, STAGE_SIZE, VM
+from vmlib import BASE, ROOT, STAGE_OFF, STAGE_SIZE, VM
 
 case = sys.argv[1]; checks = {}
 def put(vm, src, dst): vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", src, "CaiWin.tmp/" + dst)
@@ -15,7 +15,7 @@ def text(name, body):
 if case == "nen":
     img = f"{ROOT}/tmpb/phu.raw"; open(img, "wb").truncate(64 << 20)
     # Có một ổ virtio cắm sẵn thì Windows mới bật driver ở mức khởi động.
-    vm = VM("driver-nen", base=f"{ROOT}/base", extra=["-drive", f"file={img},format=raw,if=none,id=x", "-device", "virtio-blk-pci,drive=x"])
+    vm = VM("driver-nen", base=BASE, extra=["-drive", f"file={img},format=raw,if=none,id=x", "-device", "virtio-blk-pci,drive=x"])
     try:
         for f in ("viostor.inf", "viostor.sys", "viostor.cat"): put(vm, f"{ROOT}/viostor/{f}", f)
         put(vm, text("test.cmd", "\r\n".join(["@echo off", r"cd /d %1\CaiWin.tmp", "pnputil /add-driver viostor.inf /install > nen.log", "pnputil /enum-devices /connected /class SCSIAdapter >> nen.log",

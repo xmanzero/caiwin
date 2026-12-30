@@ -2,7 +2,7 @@
 """Rút điện giữa lúc cài phần mềm trong Windows mới: lần đăng nhập sau phải tự làm tiếp, không làm lại mục đã xong.
 Zalo có cả trong phần khôi phục lẫn phần mềm; rút điện ngay sau khi khôi phục xong thì phần mềm Zalo vẫn phải được cài."""
 import json, sys, time
-from vmlib import ROOT, STAGE_OFF, STAGE_SIZE, VM
+from vmlib import BASE, ROOT, STAGE_OFF, STAGE_SIZE, VM
 
 IDS = ["duoi-file", "solitaire", "7zip", "winrar", "everything", "vlc", "notepadpp", "teamviewer", "zalo"]
 c = json.load(open(f"{ROOT}/dist/danh-muc-thu.json", encoding="utf-8"))
@@ -35,7 +35,7 @@ $f = 'C:\ProgramData\CaiWin\sau-cai.json'; $j = [IO.File]::ReadAllText($f).TrimE
 $r = @{ path = "CaiWin-SaoLuu\$($s.Name)"; id = $m.id; items = @(@{ id = 'zalo'; name = 'Zalo' }) } | ConvertTo-Json -Depth 4 -Compress
 [IO.File]::WriteAllText($f, $j.Substring(0, $j.Length - 1) + ',"restore":' + $r + '}')
 """
-vm = VM("sc-dien", base=f"{ROOT}/base", extra=["-nic", "user,model=e1000e"]); checks = {}
+vm = VM("sc-dien", base=BASE, extra=["-nic", "user,model=e1000e"]); checks = {}
 C = max(vm.parts(), key=lambda p: p[1]); log = lambda: vm.read("ProgramData/CaiWin/caiwin.log", C[0], C[1])
 def until(limit, f):
     end = time.time() + limit

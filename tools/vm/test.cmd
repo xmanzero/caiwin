@@ -10,11 +10,14 @@ caiwin-cli.exe prepare --target C --stage %STG% --image install.wim --index 1 --
 rem Dat chuyen huong o dau dong: "ma=0>>" se bi hieu la luong so 0
 >>caiwin.log echo [caiwin] prepare ma=%errorlevel%
 bcdedit /enum all > bcd-truoc.txt
+echo list volume> dp.txt
+diskpart /s dp.txt > o-truoc.txt
 shutdown /r /f /t 0
 exit /b
 :sau
 rem Cho tac vu don dep cua caiwin (neu con) chay xong
 ping -n 30 127.0.0.1 >nul
 bcdedit /enum all > bcd-sau.txt
+diskpart /s dp.txt > o-sau.txt
 >>caiwin.log echo [caiwin] windows-chay-lai
 shutdown /s /t 3

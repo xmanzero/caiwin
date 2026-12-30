@@ -3,11 +3,11 @@
 Dùng: test-reinstall.py truoc-xoa | sau-format | sau-boot
 ESD=1: dùng bộ cài nén kiểu ESD (tmpb/install.esd), như ISO của Media Creation Tool."""
 import os, re, subprocess, sys, time
-from vmlib import ROOT, STAGE_OFF, STAGE_SIZE, VM
+from vmlib import BASE, ROOT, STAGE_OFF, STAGE_SIZE, VM
 
 CUT = {"truoc-xoa": "] start", "sau-format": "format-ok", "sau-boot": "boot-ok"}
 case = sys.argv[1]
-vm = VM(case + ("-esd" if os.environ.get("ESD") else ""), base=f"{ROOT}/base"); checks = {}
+vm = VM(case + ("-esd" if os.environ.get("ESD") else ""), base=BASE); checks = {}
 NEW = "] prepare ma="  # nhật ký của lần cài đầu nằm trước dòng này
 try:
     for src, dst in ((f"{ROOT}/pe/iso-files/sources/boot.wim", "pe.wim"), (f"{ROOT}/pe/iso-files/boot/boot.sdi", "pe.sdi"),
@@ -32,6 +32,9 @@ try:
         vm.start(pe=False); checks["khoi dong lai binh thuong"] = vm.wait(200); vm.power_cut()
         bcd = vm.read("CaiWin.tmp/bcd-sau.txt")
         checks["het muc WinPE"] = bool(bcd) and "CaiWin" not in bcd
+        letters = [re.findall(r"Volume \d+ +([A-Z]?) +(\S*) +NTFS", vm.read(f"CaiWin.tmp/o-{w}.txt")) for w in ("truoc", "sau")]
+        print("ky tu o truoc/sau:", letters); letter = [{n: l for l, n in x} for x in letters]
+        checks["ky tu o cua khach giu nguyen"] = all(letter[0].get(n) == letter[1].get(n) for n in ("STAGE", "MOI", "KHOIDONG"))
         print("so muc Windows trong BCD:", len(re.findall(r"winload\.efi", bcd)))
     checks["phan vung moi nguyen ven"] = vm.decoy_ok()
 finally:

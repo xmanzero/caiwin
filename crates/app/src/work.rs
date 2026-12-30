@@ -229,10 +229,10 @@ fn disks(target: char) -> Vec<DiskRow> {
         let mine: Vec<_> = all.iter().filter(|p| p.disk_number == n).collect();
         let total: u64 = mine.iter().map(|p| p.reference.size).sum();
         // Phân vùng MSR 16 MB không có gì để xem.
-        let parts = mine.iter().filter(|p| p.is_efi || p.reference.size > 32 << 20).map(|p| {
+        let parts = mine.iter().filter(|p| p.boots || p.reference.size > 32 << 20).map(|p| {
             let letter = volume::find(p).and_then(|v| volume::letter(&v)).and_then(|l| l.chars().next());
             let size = if p.reference.size < 1 << 30 { format!("{} MB", p.reference.size >> 20) } else { gb(p.reference.size) };
-            PartRow { letter: letter.map(String::from).unwrap_or_default().into(), name: letter.map_or(if p.is_efi { "EFI".into() } else { "Ẩn".into() }, |l| format!("{l}:")).into(), info: size.into(),
+            PartRow { letter: letter.map(String::from).unwrap_or_default().into(), name: letter.map_or(if p.boots { if p.reference.id.is_mbr() { "Khởi động".into() } else { "EFI".into() } } else { "Ẩn".into() }, |l| format!("{l}:")).into(), info: size.into(),
                 // Căn bậc hai: ổ nhỏ vẫn đủ rộng để đọc.
                 weight: (p.reference.size as f32 / total as f32).sqrt(), target: letter == Some(target) }
         }).collect();

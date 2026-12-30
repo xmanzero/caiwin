@@ -25,9 +25,25 @@ fn guid(g: &GUID) -> String {
     format!("{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}", g.data1, g.data2, g.data3, d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7])
 }
 
+/// Đĩa MBR đã đủ 4 phân vùng chính (tính cả vỏ phân vùng mở rộng): không tạo thêm được.
+pub fn is_full(number: u32) -> bool {
+    let count = || -> io::Result<usize> {
+        let buf = layout(number)?;
+        // An toàn: như read_disk. Bốn phần tử đầu của đĩa MBR là bảng phân vùng chính.
+        unsafe {
+            let l = buf.as_ptr().cast::<DRIVE_LAYOUT_INFORMATION_EX>();
+            if (*l).PartitionStyle != PARTITION_STYLE_MBR as u32 { return Ok(0); }
+            let first = std::slice::from_raw_parts((&raw const (*l).PartitionEntry).cast::<PARTITION_INFORMATION_EX>(), ((*l).PartitionCount as usize).min(4));
+            Ok(first.iter().filter(|p| p.Anonymous.Mbr.PartitionType != 0).count())
+        }
+    };
+    count().is_ok_and(|n| n >= 4)
+}
+
+fn layout(number: u32) -> io::Result<Vec<u64>> { query(&open_device(&format!(r"\\.\PhysicalDrive{number}"))?, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, 64 * 1024) }
+
 fn read_disk(number: u32) -> io::Result<Vec<Partition>> {
-    let disk = open_device(&format!(r"\\.\PhysicalDrive{number}"))?;
-    let buf = query(&disk, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, 64 * 1024)?;
+    let buf = layout(number)?;
     // An toàn: bộ đệm 64 KB đủ cho hơn 400 phân vùng, và Windows vừa điền PartitionCount phần tử.
     unsafe {
         let layout = buf.as_ptr().cast::<DRIVE_LAYOUT_INFORMATION_EX>();
@@ -36,11 +52,12 @@ fn read_disk(number: u32) -> io::Result<Vec<Partition>> {
         Ok(entries.iter().filter(|p| p.PartitionLength > 0).filter_map(|p| {
             let id = match p.PartitionStyle {
                 PARTITION_STYLE_GPT => PartitionId::Gpt { disk_guid: guid(&(*layout).Anonymous.Gpt.DiskId), partition_guid: guid(&p.Anonymous.Gpt.PartitionId) },
-                PARTITION_STYLE_MBR if p.Anonymous.Mbr.PartitionType != 0 => PartitionId::Mbr { disk_signature: (*layout).Anonymous.Mbr.Signature },
+                // 5, 0F, 85: vỏ của phân vùng mở rộng, các ổ logic bên trong được liệt kê riêng.
+                PARTITION_STYLE_MBR if !matches!(p.Anonymous.Mbr.PartitionType, 0 | 5 | 0x0F | 0x85) => PartitionId::Mbr { disk_signature: (*layout).Anonymous.Mbr.Signature },
                 _ => return None,
             };
-            let is_efi = p.PartitionStyle == PARTITION_STYLE_GPT && guid(&p.Anonymous.Gpt.PartitionType) == EFI_SYSTEM;
-            Some(Partition { disk_number: number, is_efi, reference: PartitionRef { id, offset: p.StartingOffset as u64, size: p.PartitionLength as u64 } })
+            let boots = if id.is_mbr() { p.Anonymous.Mbr.BootIndicator } else { guid(&p.Anonymous.Gpt.PartitionType) == EFI_SYSTEM };
+            Some(Partition { disk_number: number, boots, reference: PartitionRef { id, offset: p.StartingOffset as u64, size: p.PartitionLength as u64 } })
         }).collect())
     }
 }

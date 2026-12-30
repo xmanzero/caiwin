@@ -2,7 +2,7 @@
 """Tab 3 trên Windows đã cài sẵn, có mạng: tải từ link chính hãng rồi áp dụng bằng tài khoản người dùng.
 Dùng: test-sau-cai.py <tên bài> <mã,mã,...> [phút]"""
 import re, sys
-from vmlib import ROOT, STAGE_OFF, STAGE_SIZE, VM
+from vmlib import BASE, ROOT, STAGE_OFF, STAGE_SIZE, VM
 
 name, pick, minutes = sys.argv[1], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 25
 PS = r"""
@@ -31,7 +31,7 @@ ping -n 20 127.0.0.1 >nul
 schtasks /create /f /tn sc /sc once /st 00:00 /ru KyThuat /it /rl highest /tr "powershell -NoProfile -ExecutionPolicy Bypass -File D:\CaiWin.tmp\sc.ps1"
 schtasks /run /tn sc
 """
-vm = VM(name, base=f"{ROOT}/base", extra=["-nic", "user,model=e1000e"]); ok = False
+vm = VM(name, base=BASE, extra=["-nic", "user,model=e1000e"]); ok = False
 try:
     for f, body in (("test.cmd", CMD), ("sc.ps1", "\ufeff" + PS.replace("PICK", pick))):
         path = f"{vm.d}/{f}"; open(path, "w", newline="", encoding="utf-8").write(body.replace("\n", "\r\n"))

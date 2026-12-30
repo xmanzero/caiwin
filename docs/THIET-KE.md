@@ -197,7 +197,7 @@ Nên mua chứng thư ký số: tool sửa boot, format ổ và gỡ Defender r�
 | Tiện ích Chrome sau khi cài lại | Chưa thử |
 | BitLocker chỉ tạm ngưng có đủ? | Chưa thử |
 
-Đã thử với `boot.wim` của Windows 11 23H2. Chưa thử BIOS cũ và máy có VMD.
+Đã thử với `boot.wim` của Windows 11 23H2. Chưa thử máy có VMD.
 
 Ghi chú kỹ thuật:
 - WinPE không tạo cổng COM, kể cả sau `wpeinit` và `drvload msports.inf`. Nhật ký ghi vào vùng tạm, nhận ra bằng file `caiwin-stage.id`.
@@ -224,7 +224,7 @@ Bài học, không được bỏ khi sửa code:
 - `bcdedit /enum` in tên tắt (`{default}`, `{current}`); muốn GUID phải thêm `/v`.
 - `state.json` gắn với mã lần cài, để vùng tạm cũ không làm bỏ qua lần cài mới.
 
-Chưa thử: BIOS cũ/MBR, VMD, BitLocker đang bật, máy chỉ có một ổ C: (tạo vùng tạm bằng cách thu nhỏ), rút điện đúng lúc `bcdboot` đang ghi. ISO dùng `install.esd` đã thử trên máy ảo (30/12/2026), kể cả rút điện sau khi format.
+Chưa thử: VMD, BitLocker đang bật, máy chỉ có một ổ C: (tạo vùng tạm bằng cách thu nhỏ), rút điện đúng lúc `bcdboot` đang ghi. ISO dùng `install.esd` đã thử trên máy ảo (30/12/2026), kể cả rút điện sau khi format.
 
 ### Driver (30/12/2026)
 
@@ -274,7 +274,7 @@ Máy ảo, Secure Boot. Yêu cầu: bảng phân vùng cuối giống hệt ban 
 | Rút điện trước khi xoá / sau format / sau tạo khởi động | Đạt cả ba |
 | Rút điện lúc đang dọn vùng tạm | Đạt |
 
-Chưa thử trên máy thật, chưa thử MBR và C: bật BitLocker.
+Chưa thử trên máy thật và C: bật BitLocker. Đĩa MBR: xem mục 17.
 
 ### Giao diện Tab 1 (`crates/app`, 30/12/2026)
 
@@ -342,3 +342,16 @@ Zalo và Chrome có ở cả phần khôi phục lẫn phần mềm, nên mục 
 Kiểm tra trên máy ảo: `test-sao-luu.py` (từng tình huống), `test-sau-cai-dien.py` (rút điện sau khi khôi phục), `test-giao-dien.py` (trọn quy trình). Phải tắt Windows bình thường rồi mới đọc đĩa ảo: đọc lúc đang chạy có thể thấy thư mục chưa ghi xong và báo hỏng nhầm.
 
 Chưa thử: khôi phục driver, Wi-Fi, file OneDrive, USB thật.
+
+## 17. Máy BIOS cũ, đĩa MBR (31/12/2026)
+
+- `boot_partition` (`prepare.rs`) tìm phân vùng khởi động trên đĩa cài: EFI với GPT, phân vùng active với MBR, và phải trùng `HKLM\SYSTEM\Setup\SystemPartition`. BIOS + GPT hoặc UEFI + MBR thì từ chối.
+- File khởi động nằm chung ổ C: thì format sẽ xoá mất. WinPE cất `bootmgr`, `Boot\` vào `khoi-dong\` trong vùng tạm, format xong trả lại ngay rồi mới bung Windows. **Mất điện đúng vài giây giữa format và trả lại thì máy không tự khởi động được**, phải vào WinPE bằng USB.
+- "Tạo ổ cài đặt" cần một chỗ trống trong bảng 4 phân vùng chính của MBR; đã đủ 4 thì báo dùng ổ khác.
+- Thử trên máy ảo SeaBIOS + ổ SATA, D: là ổ logic (`make-disk-mbr.sh`, `DIA=-mbr|-mbr1` cho các bài thử): cài mới, rút điện sau format (cả hai kiểu), rút điện trước khi xoá, tạo ổ cài đặt rồi rút điện sau format. Đều đạt, ký tự ổ giữ nguyên.
+
+Chưa thử: máy BIOS thật, Windows 10, đĩa đủ 4 phân vùng, C: là ổ logic. caiwin không chạy trên Windows 7.
+
+## 18. Không ghép nhầm bản (31/12/2026)
+
+Máy Gen 12 báo `job.json hỏng: unknown field drivers`: `caiwin.exe` được mở từ `CaiWin.tmp`, nơi còn `pe-agent.exe` đời cũ chép tay. Từ nay `build.rs` của `caiwin-core` băm mã nguồn thành `CaiWinBuild:<mã>` nhúng trong mọi chương trình; `bundled()` từ chối file đi kèm khác mã, ngay ở bước kiểm tra trong Windows.

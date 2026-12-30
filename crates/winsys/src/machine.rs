@@ -19,6 +19,16 @@ pub fn is_winpe() -> bool {
     ok
 }
 
+/// Máy khởi động kiểu BIOS cũ (hoặc UEFI ở chế độ CSM/Legacy).
+pub fn is_bios() -> bool {
+    use windows_sys::Win32::System::SystemInformation::{FirmwareTypeBios, GetFirmwareType};
+    let mut kind = 0;
+    unsafe { GetFirmwareType(&mut kind) != 0 && kind == FirmwareTypeBios }
+}
+
+/// Thiết bị chứa file khởi động của Windows đang chạy, ví dụ `\Device\HarddiskVolume1`.
+pub fn system_device() -> Option<String> { reg_text(r"SYSTEM\Setup", "SystemPartition").filter(|t| !t.is_empty()) }
+
 /// None: không xác định (thường là máy không hỗ trợ).
 pub fn secure_boot() -> Option<bool> {
     reg_dword(r"SYSTEM\CurrentControlSet\Control\SecureBoot\State", "UEFISecureBootEnabled").map(|v| v == 1)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Kiểm tra và thông báo khi người dùng chọn ổ chứa file cài: ổ BitLocker, USB, chương trình nằm trên C:. Không cài gì."""
 import subprocess, sys
-from vmlib import ROOT, STAGE_OFF, STAGE_SIZE, VM
+from vmlib import BASE, ROOT, STAGE_OFF, STAGE_SIZE, VM
 
 PS = r"""
 # Lấy danh sách trước: khởi tạo một đĩa làm Windows quét lại, đối tượng của đĩa kia hết hiệu lực.
@@ -48,7 +48,7 @@ for n, dev in (("k", "nvme,serial=KKK"), ("u", "usb-storage,bus=x.0")):
     # USB có sẵn phân vùng NTFS như ngoài thực tế.
     if n == "u": sh(f"truncate -s 2G {f}.p; /usr/sbin/mkfs.ntfs -F -Q -p 2048 -s 512 -H 255 -S 63 {f}.p; /usr/sbin/sgdisk -n 1:2048:+2G -t 1:0700 {f}; dd if={f}.p of={f} bs=1M seek=1 conv=notrunc,sparse; rm {f}.p")
     extra += ["-drive", f"file={f},format=raw,if=none,id={n}{n}", "-device", f"{dev},drive={n}{n}"]
-vm = VM("chon-o", base=f"{ROOT}/base", extra=["-device", "qemu-xhci,id=x", *extra]); checks = {}
+vm = VM("chon-o", base=BASE, extra=["-device", "qemu-xhci,id=x", *extra]); checks = {}
 def put(src, dst): vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", src, "CaiWin.tmp/" + dst)
 def text(name, body):
     path = f"{ROOT}/tmpb/chon-o-{name}"; open(path, "w", newline="").write(body.replace("\n", "\r\n")); return path

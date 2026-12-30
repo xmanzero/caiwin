@@ -40,15 +40,15 @@ fn steps(stage: &Stage, progress: Progress, committed: &mut bool) -> Step {
     let job = stage.job()?;
     let mut state = stage.state()?.for_job(&job);
     *committed = state.phase != Phase::Pending;
-    let (efi, target) = wait_for(|| {
+    let (boot, target) = wait_for(|| {
         let parts = disk::partitions();
-        Ok((resolve(&parts, &job.efi, "Phân vùng EFI")?, resolve(&parts, &job.target, "Phân vùng cài Windows")?))
+        Ok((resolve(&parts, &job.boot, "Phân vùng khởi động")?, resolve(&parts, &job.target, "Phân vùng cài Windows")?))
     })?;
-    if target.volume == stage.volume || efi.volume == stage.volume { return Err("vùng tạm trùng phân vùng cài".into()); }
+    if target.volume == stage.volume || boot.volume == stage.volume { return Err("vùng tạm trùng phân vùng cài".into()); }
 
     if state.phase == Phase::Installed {
         // Mất điện đúng lúc dọn dẹp: Windows đã xong, chỉ cần trả lại khởi động.
-        return finish_boot(stage, &job, &efi.volume, &volume::ensure_letter(&efi.volume).map_err(|e| e.to_string())?);
+        return finish_boot(stage, &job, &boot.volume, &volume::ensure_letter(&boot.volume).map_err(|e| e.to_string())?);
     }
 
     // --- Trước điểm không quay lại: chỉ đọc ---
@@ -56,22 +56,27 @@ fn steps(stage: &Stage, progress: Progress, committed: &mut bool) -> Step {
     let unattend = job.unattend.as_ref().map(|f| fs::read(stage.dir.join(f)).map_err(|e| format!("đọc {f}: {e}"))).transpose()?;
     verify(&image, &job.image.sha256, progress)?;
     stage.log("verify-ok");
-    let efi_root = volume::ensure_letter(&efi.volume).map_err(|e| format!("gắn ổ EFI: {e}"))?;
+    let boot_root = volume::ensure_letter(&boot.volume).map_err(|e| format!("gắn ổ khởi động: {e}"))?;
     let root = volume::ensure_letter(&target.volume).map_err(|e| format!("gắn ổ cài: {e}"))?;
-    let bcd = format!("{efi_root}EFI\\Microsoft\\Boot\\BCD");
+    let bcd = bcd_path(&job, &boot_root);
+    let kept = stage.dir.join("khoi-dong");
+    let shared = boot.volume == target.volume && job.pe_boot_entry.is_some();
 
     // Mất điện từ đây trở đi thì máy phải tự vào lại WinPE.
     if let Some(entry) = &job.pe_boot_entry {
+        if !has_entry(stage, &bcd, entry) { return Err("ổ khởi động không có mục WinPE của caiwin".into()); }
         // Boot manager chỉ dùng mục mặc định khi mục đó có trong displayorder.
         // addfirst: giữ nguyên các hệ điều hành khác của máy.
         exec(stage, "bcdedit.exe", &["/store", &bcd, "/displayorder", entry, "/addfirst"])?;
         exec(stage, "bcdedit.exe", &["/store", &bcd, "/default", entry])?;
-        flush(&efi.volume, "EFI")?;
+        flush(&boot.volume, "phân vùng khởi động")?;
         // /v: không có nó, bcdedit in mục mặc định là "{default}" thay vì GUID.
         // Đọc lại: chưa chắc chắn WinPE là mặc định thì chưa được xoá gì.
         let now = exec(stage, "bcdedit.exe", &["/store", &bcd, "/enum", "{bootmgr}", "/v"])?;
         if !now.to_ascii_lowercase().contains(&entry.to_ascii_lowercase()) { return Err("không đặt được WinPE làm mặc định".into()); }
     }
+    // Máy BIOS cũ, file khởi động nằm chung ổ cài: format sẽ xoá mất, nên cất đi để trả lại ngay sau đó.
+    if shared { keep_boot(Path::new(&boot_root), &kept).map_err(|e| format!("cất file khởi động: {e}"))?; flush(&stage.volume, "vùng tạm")?; }
     state.attempts += 1;
     state.phase = Phase::Installing;
     stage.save(&state)?;
@@ -85,6 +90,12 @@ fn steps(stage: &Stage, progress: Progress, committed: &mut bool) -> Step {
     }
     let drive = root.trim_end_matches('\\');
     exec(stage, "format.com", &[drive, "/FS:NTFS", "/Q", "/Y", "/V:Windows"])?;
+    if shared {
+        // Từ lúc format tới đây (vài giây) mất điện thì máy không tự khởi động được. Không có cách nào ngắn hơn trên máy một phân vùng.
+        copy_plain(&kept, Path::new(&boot_root)).map_err(|e| format!("trả lại file khởi động: {e}"))?;
+        exec(stage, "bootsect.exe", &["/nt60", drive, "/force"])?;
+        flush(&boot.volume, "phân vùng khởi động")?;
+    }
     stage.log("format-ok");
 
     apply(stage, &image, job.image.index, &root, progress)?;
@@ -108,14 +119,47 @@ fn steps(stage: &Stage, progress: Progress, committed: &mut bool) -> Step {
         if let Err(e) = copy_tree(&stage.dir.join(name), &Path::new(&after).join(name)) { stage.log(&format!("mang-loi {name}: {e}")); }
     }
     progress("Đang tạo khởi động", 1.0);
-    exec(stage, "bcdboot.exe", &[&format!("{root}Windows"), "/s", efi_root.trim_end_matches('\\'), "/f", "UEFI"])?;
+    exec(stage, "bcdboot.exe", &[&format!("{root}Windows"), "/s", boot_root.trim_end_matches('\\'), "/f", if job.boot.id.is_mbr() { "BIOS" } else { "UEFI" }])?;
     // Windows mới phải nằm trên đĩa trước khi ghi nhận là đã cài.
     flush(&target.volume, "phân vùng cài")?;
-    flush(&efi.volume, "EFI")?;
+    flush(&boot.volume, "phân vùng khởi động")?;
     stage.log("boot-ok");
     state.phase = Phase::Installed;
     stage.save(&state)?;
-    finish_boot(stage, &job, &efi.volume, &efi_root)
+    finish_boot(stage, &job, &boot.volume, &boot_root)
+}
+
+/// bcdedit trả mã 0 cả khi mục không còn, nên phải tìm GUID trong đầu ra.
+fn has_entry(stage: &Stage, bcd: &str, entry: &str) -> bool {
+    exec(stage, "bcdedit.exe", &["/store", bcd, "/enum", entry, "/v"]).is_ok_and(|t| t.to_ascii_lowercase().contains(&entry.to_ascii_lowercase()))
+}
+
+fn bcd_path(job: &Job, root: &str) -> String { format!("{root}{}\\BCD", if job.boot.id.is_mbr() { "Boot" } else { "EFI\\Microsoft\\Boot" }) }
+
+/// Cất bootmgr và thư mục Boot. Bản cất dở không bao giờ thay bản tốt: ghi ra chỗ khác rồi mới đổi tên.
+fn keep_boot(root: &Path, kept: &Path) -> std::io::Result<()> {
+    if !root.join("bootmgr").is_file() || !root.join("Boot\\BCD").is_file() {
+        // Mất điện đúng giữa format và trả lại, rồi vào WinPE bằng đường khác: dùng bản đã cất.
+        return if kept.join("Boot\\BCD").is_file() { Ok(()) } else { Err(std::io::Error::other("không thấy bootmgr hoặc BCD trên ổ khởi động")) };
+    }
+    let new = kept.with_extension("moi");
+    if new.exists() { fs::remove_dir_all(&new)?; }
+    fs::create_dir_all(&new)?;
+    for f in ["bootmgr", "BOOTNXT", "Boot"] { if root.join(f).exists() { copy_plain(&root.join(f), &new.join(f))?; } }
+    if kept.exists() { fs::remove_dir_all(kept)?; }
+    fs::rename(new, kept)
+}
+
+/// Chép nội dung, không chép thuộc tính ẩn/chỉ đọc (file khởi động có đủ cả hai, làm lần chép sau bị từ chối).
+fn copy_plain(from: &Path, to: &Path) -> std::io::Result<()> {
+    if from.is_dir() {
+        fs::create_dir_all(to)?;
+        for e in fs::read_dir(from)? { let e = e?; copy_plain(&e.path(), &to.join(e.file_name()))?; }
+        return Ok(());
+    }
+    let mut f = fs::File::create(to)?;
+    std::io::Write::write_all(&mut f, &fs::read(from)?)?;
+    f.sync_all()
 }
 
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -128,15 +172,13 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
 fn flush(volume: &str, what: &str) -> Step { volume::flush(volume).map_err(|e| format!("ghi {what} xuống đĩa: {e}")) }
 
 /// bcdboot đã đặt Windows mới làm mặc định; gỡ mục WinPE. Mục không còn thì coi như xong.
-fn finish_boot(stage: &Stage, job: &Job, efi_volume: &str, efi_root: &str) -> Step {
+fn finish_boot(stage: &Stage, job: &Job, volume: &str, root: &str) -> Step {
     if let Some(entry) = &job.pe_boot_entry {
-        let bcd = format!("{efi_root}EFI\\Microsoft\\Boot\\BCD");
-        // bcdedit trả mã 0 cả khi mục không còn, nên phải tìm GUID trong đầu ra.
-        let found = exec(stage, "bcdedit.exe", &["/store", &bcd, "/enum", entry, "/v"]).is_ok_and(|t| t.to_ascii_lowercase().contains(&entry.to_ascii_lowercase()));
-        if found {
+        let bcd = bcd_path(job, root);
+        if has_entry(stage, &bcd, entry) {
             exec(stage, "bcdedit.exe", &["/store", &bcd, "/delete", entry])?;
         }
-        flush(efi_volume, "EFI")?;
+        flush(volume, "phân vùng khởi động")?;
     }
     stage.log("installed");
     Ok(())
@@ -233,6 +275,24 @@ mod tests {
     #[test] fn doc_tien_do_driver() {
         assert_eq!(package_ratio("Found 4 driver package(s) to install.\r\nInstalling 1 of 4 - D:\\a.inf: ok\r\nInstalling 2 of 4 - D:"), Some(0.5));
         assert_eq!(package_ratio("Installing 2 o"), None);
+    }
+    #[test] fn cat_va_tra_file_khoi_dong() {
+        use super::{copy_plain, keep_boot};
+        use std::fs;
+        let d = std::env::temp_dir().join(format!("caiwin-boot-{}", std::process::id()));
+        let (root, kept) = (d.join("c"), d.join("khoi-dong"));
+        fs::create_dir_all(root.join("Boot\\vi-VN")).unwrap();
+        for f in ["bootmgr", "Boot\\BCD", "Boot\\vi-VN\\x.mui"] { fs::write(root.join(f), f).unwrap(); }
+        let mut p = fs::metadata(root.join("bootmgr")).unwrap().permissions(); p.set_readonly(true); fs::set_permissions(root.join("bootmgr"), p).unwrap();
+        keep_boot(&root, &kept).unwrap();
+        keep_boot(&root, &kept).unwrap(); // chạy lại được
+        fs::remove_dir_all(&root).unwrap(); fs::create_dir_all(&root).unwrap();
+        keep_boot(&root, &kept).unwrap(); // ổ đã format: giữ bản đã cất
+        copy_plain(&kept, &root).unwrap();
+        assert_eq!(fs::read_to_string(root.join("Boot\\vi-VN\\x.mui")).unwrap(), "Boot\\vi-VN\\x.mui");
+        fs::remove_dir_all(&root).unwrap(); fs::remove_dir_all(&kept).unwrap(); fs::create_dir_all(&root).unwrap();
+        assert!(keep_boot(&root, &kept).is_err());
+        fs::remove_dir_all(&d).unwrap();
     }
     #[test] fn doc_phan_tram_dism() {
         assert_eq!(last_percent("[=   2.0%  ]\r[== 42.5%   "), Some(42.5));

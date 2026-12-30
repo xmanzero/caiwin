@@ -51,6 +51,13 @@ pub fn cdrom(number: u32) -> Option<String> {
 
 pub fn find(p: &Partition) -> Option<String> { all().into_iter().find(|v| is_on(v, p)) }
 
+/// Tên thiết bị, ví dụ `\Device\HarddiskVolume1`.
+pub fn device(volume: &str) -> Option<String> {
+    let mut buf = [0u16; 512];
+    let name = volume.trim_start_matches(r"\\?\").trim_end_matches('\\');
+    (unsafe { QueryDosDeviceW(wide(name).as_ptr(), buf.as_mut_ptr(), 512) } != 0).then(|| text(&buf))
+}
+
 /// Volume đang gắn với một ký tự ổ, ví dụ `C`.
 pub fn from_letter(letter: char) -> io::Result<String> {
     let mut buf = [0u16; 64];
