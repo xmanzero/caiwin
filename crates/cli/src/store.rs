@@ -1,5 +1,5 @@
 //! Kho phần mềm: thư mục `kho` cạnh chương trình. Có file thì dùng, thiếu thì tải từ link chính hãng rồi giữ lại cho lần sau.
-use caiwin_core::catalog::{App, CATALOG_FILE, Catalog, Install, Office, Tool};
+use caiwin_core::catalog::{App, CATALOG_FILE, Catalog, Install, Office, Tool, Windows};
 use std::{fs, io::Read, os::windows::fs::FileExt, path::{Path, PathBuf}, process::Stdio, sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed}, thread::sleep, time::Duration};
 
 type Step<T = ()> = Result<T, String>;
@@ -106,6 +106,36 @@ fn trusted(file: &Path, t: &Tool) -> Step {
     if got == want { Ok(()) } else { Err(format!("chữ ký số không đúng nhà phát hành (cần \"{want}\", được \"{got}\")")) }
 }
 
+pub fn windows_file(w: &Windows) -> Step<PathBuf> { Ok(dir()?.join("windows").join(&w.file)) }
+
+/// Tải bộ cài Windows vào kho, có rồi thì dùng luôn. File chỉ mang tên thật sau khi SHA-256 đã khớp.
+pub fn fetch_windows(w: &Windows, report: Report) -> Step<PathBuf> {
+    let to = windows_file(w)?;
+    if to.is_file() { return Ok(to); }
+    let folder = to.parent().unwrap_or(&to);
+    fs::create_dir_all(folder).map_err(|e| format!("tạo {}: {e}", folder.display()))?;
+    let label = format!("Đang tải {}", w.name);
+    if !report(&label, 0.0) { return Err(STOPPED.into()); }
+    let size = length(&w.url).ok_or(format!("không tải được {}: không có mạng hoặc link không còn", w.name))?;
+    let free = caiwin_winsys::volume::free_bytes(&folder.to_string_lossy()).map_err(|e| e.to_string())?;
+    if free < size + (1 << 30) { return Err(format!("ổ chứa caiwin cần trống {} MB để tải {}, hiện còn {} MB", (size >> 20) + 1024, w.name, free >> 20)); }
+    let part = to.with_extension("dang-tai");
+    let get = || -> Step {
+        parallel(&[(w.url.clone(), part.clone(), size)], &|done| report(&label, (done as f32 / size as f32).min(0.99)))?;
+        report(&format!("Đang kiểm tra {}", w.name), 0.99);
+        if crate::prepare::hash(&part)?.eq_ignore_ascii_case(&w.sha256) { Ok(()) } else { Err(format!("{} tải về khác bản đã kiểm (SHA-256 không khớp)", w.name)) }
+    };
+    if let Err(e) = get() { let _ = fs::remove_file(&part); return Err(e); }
+    fs::rename(&part, &to).map_err(|e| format!("đổi tên {}: {e}", part.display()))?;
+    Ok(to)
+}
+
+/// Dung lượng file trên máy chủ.
+fn length(url: &str) -> Option<u64> {
+    let head = curl(&["-I"], url).output().ok()?;
+    String::from_utf8_lossy(&head.stdout).to_ascii_lowercase().lines().rev().find_map(|l| l.strip_prefix("content-length:")?.trim().parse().ok())
+}
+
 /// Phiên bản mới nhất ghi trong v64.cab của kênh.
 fn office_version(xml: &str) -> Option<&str> {
     let v = xml.split("I640Version=\"").nth(1)?.split('"').next()?;
@@ -114,7 +144,9 @@ fn office_version(xml: &str) -> Option<&str> {
 
 fn curl(args: &[&str], url: &str) -> std::process::Command {
     let mut c = crate::hidden("curl.exe");
-    c.args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--ssl-revoke-best-effort", "--connect-timeout", "20", "--speed-limit", "2000", "--speed-time", "30"]).args(args).arg(url).stderr(Stdio::null());
+    // Chỉ bộ cài Windows được dùng http, vì luôn kiểm SHA-256.
+    let proto = if url.starts_with("http://") { "=http,https" } else { "=https" };
+    c.args(["-fsSL", "--proto", proto, "--proto-redir", proto, "--ssl-revoke-best-effort", "--connect-timeout", "20", "--speed-limit", "2000", "--speed-time", "30"]).args(args).arg(url).stderr(Stdio::null());
     c
 }
 
@@ -138,9 +170,7 @@ fn fast_office(to: &Path, o: &Office, label: &str, report: Report) -> Step<PathB
     let mut files = Vec::new();
     for name in ["stream.x64.x-none.dat", "stream.x64.x-none.arm64x.dat", "stream.x64.en-us.dat"] {
         let url = format!("{base}{version}/{name}");
-        let head = curl(&["-I"], &url).output().map_err(text)?;
-        let head = String::from_utf8_lossy(&head.stdout).to_ascii_lowercase();
-        if let Some(size) = head.lines().rev().find_map(|l| l.strip_prefix("content-length:")?.trim().parse::<u64>().ok()) { files.push((url, dir.join(name), size)); }
+        if let Some(size) = length(&url) { files.push((url, dir.join(name), size)); }
     }
     let total = files.iter().map(|f| f.2).sum::<u64>();
     if total == 0 { return Err("không có file nào".into()); }

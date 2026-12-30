@@ -1,21 +1,30 @@
 #!/usr/bin/env python3
 """Cài lại từ trong Windows cũ, chỉ có một đĩa, rút điện giữa chừng. Cần base/win.qcow2.
 Dùng: test-reinstall.py truoc-xoa | sau-format | sau-boot
-ESD=1: dùng bộ cài nén kiểu ESD (tmpb/install.esd), như ISO của Media Creation Tool."""
+ESD=1: dùng bộ cài nén kiểu ESD (tmpb/install.esd), như ISO của Media Creation Tool.
+NGUON=w11.esd | w10.esd: bộ cài tải từ Microsoft, để nguyên một file trên ổ thứ hai (tmpb/nguon.raw), chạy bằng --iso."""
 import os, re, subprocess, sys, time
 from vmlib import BASE, ROOT, STAGE_OFF, STAGE_SIZE, VM
 
 CUT = {"truoc-xoa": "] start", "sau-format": "format-ok", "sau-boot": "boot-ok"}
-case = sys.argv[1]
-vm = VM(case + ("-esd" if os.environ.get("ESD") else ""), base=BASE); checks = {}
+case = sys.argv[1]; src_esd = os.environ.get("NGUON", "")
+extra = ["-drive", f"file={ROOT}/tmpb/nguon.raw,format=raw,if=none,id=ng,snapshot=on", "-device", "nvme,serial=NGUON,drive=ng", "-device", "ide-cd,bus=ide.2"]  # thêm ổ CD trống: nó cũng giành ký tự if src_esd else []
+vm = VM(case + ("-esd" if os.environ.get("ESD") else "") + ("-" + src_esd[:3] if src_esd else ""), base=BASE, extra=extra); checks = {}
 NEW = "] prepare ma="  # nhật ký của lần cài đầu nằm trước dòng này
 try:
     for src, dst in ((f"{ROOT}/pe/iso-files/sources/boot.wim", "pe.wim"), (f"{ROOT}/pe/iso-files/boot/boot.sdi", "pe.sdi"),
-                     *((f"{ROOT}/dist/{f}", f) for f in ("caiwin-cli.exe", "pe-agent.exe", "libwim-15.dll")), (f"{ROOT}/unattend.xml", "unattend.xml"), (f"{ROOT}/test.cmd", "test.cmd")):
+                     *((f"{ROOT}/dist/{f}", f) for f in ("caiwin.exe", "caiwin-cli.exe", "pe-agent.exe", "libwim-15.dll")), (f"{ROOT}/unattend.xml", "unattend.xml"), (f"{ROOT}/test.cmd", "test.cmd")):
         vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", src, "CaiWin.tmp/" + dst)
     if os.environ.get("ESD"): vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", f"{ROOT}/tmpb/install.esd", "CaiWin.tmp/install.wim")
+    if src_esd:
+        t = open(f"{ROOT}/test.cmd", ).read(); old = "--image install.wim --index 1 --pe pe.wim --sdi pe.sdi"; assert old in t
+        t = t.replace(old, "--iso %NG% --index 9 --pick dotnet35").replace("caiwin-cli.exe prepare", f"del install.wim pe.wim pe.sdi\nfor %%d in (E F G H I) do if exist %%d:\\{src_esd} set NG=%%d:\\{src_esd}\ncaiwin-cli.exe info --iso %NG% > ban.txt 2>&1\ncaiwin-cli.exe prepare", 1)
+        t = t.replace("shutdown /r /f /t 0", "dir /s /b phan-mem > goi.txt\ndir > tam.txt\nshutdown /r /f /t 0", 1)
+        t = t.replace("\n:sau\n", "\n:sau\nver > ban-moi.txt\n", 1)
+        f = f"{vm.d}/test.cmd"; open(f, "w", newline="\r\n").write(t); vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", f, "CaiWin.tmp/test.cmd")
     vm.start(pe=False, no_reboot=True)
     checks["chuan bi xong"] = vm.wait(300, until="prepare ma=0")
+    if not checks["chuan bi xong"]: raise SystemExit(vm.read("CaiWin.tmp/prepare.log"))
     # Windows trong máy ảo đôi khi đứng rất lâu ở cuối bước tắt máy; quá 60 giây thì bật nguội.
     if not vm.wait(60): vm.say("Windows cũ tắt chậm, bật nguội")
     vm.power_cut(); vm.start(pe=False)
@@ -34,8 +43,12 @@ try:
         checks["het muc WinPE"] = bool(bcd) and "CaiWin" not in bcd
         letters = [re.findall(r"Volume \d+ +([A-Z]?) +(\S*) +NTFS", vm.read(f"CaiWin.tmp/o-{w}.txt")) for w in ("truoc", "sau")]
         print("ky tu o truoc/sau:", letters); letter = [{n: l for l, n in x} for x in letters]
-        checks["ky tu o cua khach giu nguyen"] = all(letter[0].get(n) == letter[1].get(n) for n in ("STAGE", "MOI", "KHOIDONG"))
+        checks["ky tu o cua khach giu nguyen"] = all(letter[0].get(n) == letter[1].get(n) for n in ("STAGE", "MOI", "KHOIDONG", "NGUON"))
         print("so muc Windows trong BCD:", len(re.findall(r"winload\.efi", bcd)))
+    if src_esd:
+        for f in ("ban.txt", "goi.txt", "tam.txt", "ban-moi.txt"): print("---", f); print(vm.read("CaiWin.tmp/" + f))
+        checks["goi .NET lay tu esd"] = "netfx3" in vm.read("CaiWin.tmp/goi.txt").lower()
+        checks["dung ban Windows"] = {"w11": "10.0.26300", "w10": "10.0.19045"}[src_esd[:3]] in vm.read("CaiWin.tmp/ban-moi.txt")
     checks["phan vung moi nguyen ven"] = vm.decoy_ok()
 finally:
     vm.close()

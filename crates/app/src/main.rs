@@ -36,7 +36,7 @@ fn choice(ui: &MainWindow) -> Choice {
         format!("{}:{}", o.id, parts.join("+"))
     }));
     Choice {
-        iso: s.get_iso().into(), edition: s.get_edition() as u32 + 1, target: s.get_target().into(), stage: s.get_stage().into(), keep: s.get_keep(),
+        iso: s.get_iso().into(), edition: s.get_edition_ids().row_data(s.get_edition() as usize).unwrap_or(1) as u32, target: s.get_target().into(), stage: s.get_stage().into(), keep: s.get_keep(),
         drivers: s.get_drivers().into(), driver_dir: s.get_driver_dir().into(),
         pc: s.get_pc().into(), user: s.get_user().into(), password: s.get_password().into(), no_encrypt: s.get_no_encrypt(), pick: pick.join(","), copy, copy_to: s.get_copy_to().into(), auto_copy: s.get_auto_copy(),
     }
@@ -57,7 +57,7 @@ fn main() -> Result<(), slint::PlatformError> {
     s.on_changed(refresh.clone());
     s.on_pick_iso({ let (weak, send) = (ui.as_weak(), send.clone()); move || {
         let Some(ui) = weak.upgrade() else { return };
-        let Some(f) = rfd::FileDialog::new().set_title("Chọn bộ cài Windows").add_filter("Bộ cài Windows", &["iso"]).set_parent(&ui.window().window_handle()).pick_file() else { return };
+        let Some(f) = rfd::FileDialog::new().set_title("Chọn bộ cài Windows").add_filter("Bộ cài Windows", &["iso", "esd"]).set_parent(&ui.window().window_handle()).pick_file() else { return };
         let s = ui.global::<S>();
         s.set_iso(f.to_string_lossy().as_ref().into());
         s.set_busy(true);
@@ -92,6 +92,16 @@ fn main() -> Result<(), slint::PlatformError> {
         s.set_ratio(0.0);
         s.set_dialog("run".into());
         let _ = send.send(Task::Download(choice(&ui)));
+    }});
+    s.on_get_windows({ let (weak, send, stop) = (ui.as_weak(), send.clone(), stop.clone()); move |id| {
+        let Some(ui) = weak.upgrade() else { return };
+        stop.store(false, Ordering::Relaxed);
+        let s = ui.global::<S>();
+        s.set_run_title("Đang tải bộ cài Windows".into());
+        s.set_step("Đang kết nối tới máy chủ".into());
+        s.set_ratio(0.0);
+        s.set_dialog("run".into());
+        let _ = send.send(Task::Windows(id.into(), choice(&ui)));
     }});
     s.on_pick_copy({ let (weak, refresh) = (ui.as_weak(), refresh.clone()); move || {
         let Some(ui) = weak.upgrade() else { return };

@@ -18,7 +18,7 @@ pub struct Choice {
     pub copy: Vec<String>, pub copy_to: String, pub auto_copy: bool,
 }
 
-pub enum Task { Machine(Choice), Open(Choice), Check(Choice), Prepare(Choice), Download(Choice), Backup(Choice), Restore(PathBuf), Cancel, Reboot, Quit }
+pub enum Task { Machine(Choice), Open(Choice), Check(Choice), Prepare(Choice), Download(Choice), Windows(String, Choice), Backup(Choice), Restore(PathBuf), Cancel, Reboot, Quit }
 
 impl Choice {
     fn options(&self) -> Opt {
@@ -46,7 +46,7 @@ pub fn run(tasks: Receiver<Task>, ui: Weak<MainWindow>, stop: Arc<AtomicBool>) {
         if matches!(task, Task::Check(_)) { while let Ok(next) = tasks.try_recv() { let last = !matches!(next, Task::Check(_)); task = next; if last { break; } } }
         match task {
             Task::Quit => return,
-            Task::Machine(mut c) => { catalog(&ui, &mut c); data(&ui, &mut c); describe(&ui); if c.iso.is_empty() { check(&ui, c) } else { open(&ui, c) } }
+            Task::Machine(mut c) => { catalog(&ui, &mut c); windows(&ui); data(&ui, &mut c); describe(&ui); if c.iso.is_empty() { check(&ui, c) } else { open(&ui, c) } }
             Task::Open(c) => open(&ui, c),
             Task::Check(c) => check(&ui, c),
             Task::Prepare(c) => match start(&ui, &c, &stop) {
@@ -76,6 +76,19 @@ pub fn run(tasks: Receiver<Task>, ui: Weak<MainWindow>, stop: Arc<AtomicBool>) {
                     Err(e) => fail_as(&ui, "Chưa tải được hết", e),
                 }
                 check(&ui, c);
+            }
+            Task::Windows(id, mut c) => {
+                let got = store::catalog().and_then(|all| all.windows.iter().find(|w| w.id == id).cloned().ok_or("danh mục không có bộ cài này".into())).and_then(|w| store::fetch_windows(&w, &|step, ratio| progress(&ui, &stop, step, ratio)));
+                match got {
+                    Ok(f) => {
+                        c.iso = f.to_string_lossy().into_owned();
+                        let path = c.iso.clone();
+                        show(&ui, move |s| { s.set_iso(path.into()); s.set_dialog("".into()); s.set_busy(true); });
+                        open(&ui, c);
+                    }
+                    Err(e) => { fail_as(&ui, "Chưa tải được bộ cài", e); check(&ui, c); }
+                }
+                windows(&ui);
             }
             Task::Cancel => match prepare::pending().ok_or("không còn lần cài nào đang chờ".to_string()).and_then(|l| prepare::cancel(&[("stage".to_owned(), l.to_string())].into())) {
                 Ok(m) => show(&ui, move |s| { s.set_title("Đã huỷ".into()); s.set_message(m.into()); s.set_dialog("info".into()); s.invoke_changed(); }),
@@ -159,6 +172,17 @@ pub fn office_parts(s: &S) {
     s.set_parts(model(o.parts.iter().map(|p| Item { id: p.into(), name: p.into(), on: on.contains(p), ..Item::default() }).collect()));
 }
 
+/// Các bộ cài Windows trong menu "Tải về".
+fn windows(ui: &Weak<MainWindow>) {
+    let Ok(all) = store::catalog() else { return };
+    let rows: Vec<_> = all.windows.iter().map(|w| {
+        let have = store::windows_file(w).is_ok_and(|f| f.is_file());
+        let from = if have { "Có sẵn trong kho".into() } else { format!("Tải {}", gb(u64::from(w.mb) << 20)) };
+        Item { id: w.id.as_str().into(), name: w.name.as_str().into(), note: format!("{from}. {}", w.note).into(), ..Item::default() }
+    }).collect();
+    show(ui, move |s| s.set_windows(model(rows)));
+}
+
 /// Ghi dưới từng phần mềm: có sẵn trong kho hay phải tải bao nhiêu. Tính lại câu tổng kết.
 fn count(ui: &Weak<MainWindow>, c: &Choice) {
     let (Ok(all), Ok(kho)) = (store::catalog(), store::dir()) else { return };
@@ -220,9 +244,10 @@ fn open(ui: &Weak<MainWindow>, mut c: Choice) {
         Ok(all) => {
             // Ưu tiên bản Pro, vì tiệm hay dùng; người dùng đổi được.
             let first = all.iter().position(|i| i.name.ends_with(" Pro")).unwrap_or(0);
-            c.edition = first as u32 + 1;
+            let ids: Vec<i32> = all.iter().map(|i| i.index as i32).collect();
+            c.edition = ids.get(first).copied().unwrap_or(1) as u32;
             let names: Vec<SharedString> = all.iter().map(|i| format!("{} (build {})", i.name, i.build).into()).collect();
-            show(ui, move |s| { s.set_editions(model(names)); s.set_edition(first as i32); });
+            show(ui, move |s| { s.set_editions(model(names)); s.set_edition_ids(model(ids)); s.set_edition(first as i32); });
             scan(ui, &mut c);
             check(ui, c);
         }
@@ -268,7 +293,7 @@ fn check(ui: &Weak<MainWindow>, mut c: Choice) {
         c.stage = String::new();
         opt.insert("stage".into(), String::new());
     }
-    let result = if c.iso.is_empty() { Err("Chọn file ISO để bắt đầu".into()) }
+    let result = if c.iso.is_empty() { Err("Chọn hoặc tải bộ cài Windows để bắt đầu".into()) }
         else if let Err(e) = &need { Err(e.clone()) }
         else if let Err(e) = &rows { Err(e.clone()) }
         else if let Some(why) = copying.filter(|_| c.auto_copy) { Err(format!("Mục Sao lưu: {why}")) }

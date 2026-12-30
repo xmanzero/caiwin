@@ -82,7 +82,7 @@ Ba chương trình nói chuyện qua một file `job.json` có số phiên bản
 ## 5. Tab 1: Cài Windows
 
 - Thông tin máy: CPU, RAM, VMD, BitLocker, key OEM (bảng ACPI MSDM).
-- Chọn ISO/WIM/ESD, liệt kê phiên bản bên trong. File do người dùng chuẩn bị; tải từ máy chủ làm sau (mục 14).
+- Chọn ISO/WIM/ESD, liệt kê phiên bản bên trong. File do người dùng chuẩn bị; hoặc tải từ Microsoft (mục 20).
 - Sơ đồ đĩa, chọn phân vùng Windows và EFI, tự tạo EFI nếu thiếu.
 - **VMD/IRST**: ưu tiên driver đang chạy trên chính máy đó, thiếu mới dùng bộ kèm theo Gen 11–15. Nạp ở hai nơi: WinPE (để thấy ổ) và Windows mới (tránh lỗi `INACCESSIBLE_BOOT_DEVICE`).
 - **Key OEM** chỉ ghi vào Unattend khi đúng phiên bản đang cài. Key Home mà cài Pro sẽ gây lỗi.
@@ -250,7 +250,7 @@ VMD thật vẫn chưa thử; bài virtio chỉ chứng minh cơ chế nạp dri
 - **Người dùng tự chọn ổ.** caiwin không tự chọn, chỉ kiểm tra, làm mờ ổ không dùng được và ghi lý do: sẽ bị xoá, USB/thẻ nhớ, BitLocker, không phải NTFS, không ghi được, thiếu chỗ (`caiwin-cli drives`).
 - **Chương trình nằm trên ổ sẽ cài Windows thì khoá nút Cài**, báo chép sang ổ khác rồi chạy lại. Các tab khác vẫn dùng được.
 - **"Tạo ổ cài đặt" luôn là một lựa chọn**, cho máy chỉ có C: hoặc người muốn ổ riêng. Chọn mục này thì chạy từ C: cũng được, vì chương trình được chép sang ổ mới. Mặc định xoá sau khi cài; có thể giữ lại (`--keep-stage yes`).
-- **File ISO do người dùng chuẩn bị trước.** Tải ISO từ máy chủ làm sau. ISO nằm trên ổ sẽ bị xoá vẫn dùng được, nhưng phải cảnh báo là file sẽ mất.
+- **File ISO do người dùng chuẩn bị trước.** Từ 31/12/2026 tải được ngay trong caiwin (mục 20). ISO nằm trên ổ sẽ bị xoá vẫn dùng được, nhưng phải cảnh báo là file sẽ mất.
 
 ### Tạo ổ cài đặt (`--stage new`)
 
@@ -364,3 +364,20 @@ Máy Gen 12 báo `job.json hỏng: unknown field drivers`: `caiwin.exe` được
 - OneDrive trước đây đi kèm Office và cài lại sau khi đã gỡ ở phần ứng dụng rác; nay mặc định không cài.
 - `danh-muc.json` tự sửa từ bản trước phải thêm `parts` cho từng bản Office.
 - **Tải nhanh:** máy chủ Microsoft giới hạn tốc độ từng kết nối (đo được 2-5 MB/s), nên `fast_office` tự tải 3 file `stream.*.dat` bằng 16 kết nối vào đúng chỗ, rồi mới chạy công cụ Office. Công cụ kiểm lại mọi file, tự sửa file hỏng (đã thử làm hỏng 4 byte) và tải phần còn thiếu, nên bước tải nhanh lỗi thì vẫn cài được. Máy Gen 12: LTSC 2024 từ 505 giây còn 115 giây, từng file giống hệt; Home 2024 (4,8 GB) 147 giây.
+
+## 20. Tải bộ cài Windows (31/12/2026)
+
+- Nguồn: file `.esd` trên máy chủ Microsoft (`dl.delivery.mp.microsoft.com`), lấy từ danh mục chính thức của Media Creation Tool. Có Windows 11 26H2 (6,2 GB) và Windows 10 22H2 (4,2 GB), tiếng Anh, 64-bit. Danh mục của Microsoft không có bản tiếng Việt.
+- Danh sách `windows` trong `danh-muc.json`: `id, name, note, file, url, sha256, mb`. Thêm bộ cài riêng (`.iso` hoặc `.esd`) đặt trên máy chủ của tiệm chỉ cần thêm một dòng. Link được là `http` vì **bắt buộc có SHA-256**; Microsoft chỉ cho tải mấy file này qua `http`.
+- Tải vào `kho\windows` cạnh chương trình bằng 16 kết nối, tên tạm `.dang-tai`, SHA-256 khớp mới đổi thành tên thật. Dừng, mất mạng, sai mã thì xoá file dở; không tải tiếp phần dang dở. Dòng lệnh: `caiwin-cli windows --id w11-26h2`.
+- `.esd` gồm nhiều image: 1 là file của bộ cài (`boot.sdi`, .NET 3.5), 2-3 là WinPE, từ 4 là các bản Windows. caiwin tách image 3 thành `boot.wim` nén LZX, vì trình khởi động không đọc được kiểu nén LZMS của `.esd`. File `.esd` không kèm WinPE thì từ chối.
+- Danh sách phiên bản ẩn các image không phải Windows, nên số thứ tự image không còn bằng vị trí trong danh sách (`edition-ids`).
+- Windows 10 22H2 hiện là "build 19041" vì Microsoft ghi vậy trong file; cài xong là 19045.
+- Windows 11 24H2 trở đi không khởi động được trên CPU thiếu SSE4.2, nên caiwin chặn trước.
+- Microsoft ra bản mới thì phải sửa `url`, `sha256` trong danh mục; link cũ có thể bị gỡ.
+
+Kiểm tra: `NGUON=w11.esd|w10.esd test-reinstall.py` (cài và rút điện sau format), `test-tai-ve.py` (bấm nút Tải về, dừng, tải lại).
+
+## 21. Giữ ký tự ổ (31/12/2026)
+
+Windows mới phát ký tự theo thứ tự nhận ổ, nên máy có hai đĩa hoặc có ổ CD hay bị đổi D: với E: (gặp ở bài thử BIOS + đĩa thứ hai). `job.json` có `letters`: ký tự và định danh của mọi phân vùng trong Windows cũ, trừ ổ sẽ bị xoá. Lần đăng nhập đầu, `finish` trả lại đúng ký tự trước khi khôi phục dữ liệu và cài phần mềm; ổ khác đang chiếm ký tự đó (ví dụ ổ CD) nhận ký tự trống. Nhật ký: `ky-tu-o` trong `C:\ProgramData\CaiWin\caiwin.log`. Ổ đã rút ra thì bỏ qua.

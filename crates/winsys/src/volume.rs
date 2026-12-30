@@ -97,6 +97,30 @@ pub fn ensure_letter(volume: &str) -> io::Result<String> {
     Ok(root)
 }
 
+/// Đưa các volume về đúng ký tự mong muốn. Ổ đang chiếm ký tự đó (ổ khác hoặc ổ CD) nhận một ký tự trống.
+/// Không đụng tới ổ `system`. Trả về các việc đã làm.
+pub fn restore_letters(wanted: &[(char, String)], system: char) -> io::Result<Vec<String>> {
+    let done = |ok: i32| if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) };
+    let free = |l: char| done(unsafe { DeleteVolumeMountPointW(wide(&format!("{l}:\\")).as_ptr()) });
+    let now = |v: &str| letter(v).and_then(|l| l.chars().next());
+    let (mut moved, mut out) = (Vec::new(), Vec::new());
+    for (want, volume) in wanted {
+        let old = now(volume);
+        if *want == system || old == Some(system) || old == Some(*want) { continue; }
+        if let Ok(other) = from_letter(*want) { free(*want)?; moved.push(other); }
+        if let Some(l) = old { free(l)?; }
+        done(unsafe { SetVolumeMountPointW(wide(&format!("{want}:\\")).as_ptr(), wide(volume).as_ptr()) })?;
+        out.push(format!("{}>{want}", old.unwrap_or('-')));
+    }
+    for v in moved.into_iter().filter(|v| letter(v).is_none()) {
+        let used = unsafe { GetLogicalDrives() };
+        if let Some(l) = ('D'..='Z').find(|l| used & (1 << (*l as u32 - 'A' as u32)) == 0) {
+            done(unsafe { SetVolumeMountPointW(wide(&format!("{l}:\\")).as_ptr(), wide(&v).as_ptr()) })?;
+        }
+    }
+    Ok(out)
+}
+
 pub fn exists(volume: &str, relative: &str) -> bool { Path::new(&format!("{volume}{relative}")).exists() }
 
 /// Tên hệ thống file và có bị khoá ghi không.

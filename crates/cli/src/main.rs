@@ -11,6 +11,7 @@
 //!       caiwin-cli cancel --stage D
 //!       --pick MA,MA,...   phần mềm, tuỳ chỉnh, ứng dụng rác trong danh-muc.json, làm ngay sau khi cài Windows
 //!                          Office: ltsc2024:Word+Excel+Outlook (không ghi thì cài Word, Excel, PowerPoint)
+//!       caiwin-cli windows [--id MA]    bộ cài Windows tải được; có --id thì tải vào kho và in đường dẫn, dùng cho --iso
 //!       caiwin-cli list                 các mã có trong danh mục, và file nào đã có trong kho
 //!       caiwin-cli download --pick ...  tải trước vào kho
 //!       caiwin-cli apply --pick ...     làm ngay trên Windows đang chạy, không cài lại
@@ -42,6 +43,12 @@ fn run() -> Result<(), String> {
         "drives" => prepare::drives(&opt).map(|all| for d in all {
             println!("{}:  trống {:.1} GB  {}", d.letter, d.free as f64 / (1u64 << 30) as f64, d.problem(0).unwrap_or("dùng được".into()));
         }),
+        "windows" => { let c = store::catalog()?;
+            let Some(id) = opt.get("id") else { for w in &c.windows { println!("{:<12} {} ({} MB){}", w.id, w.name, w.mb, if store::windows_file(w)?.is_file() { "  (có trong kho)" } else { "" }); } return Ok(()) };
+            let last = RefCell::new(String::new());
+            let to = store::fetch_windows(c.windows.iter().find(|w| w.id == *id).ok_or(format!("danh mục không có {id}"))?, &|step, _| { if *last.borrow() != step { println!("{step}"); step.clone_into(&mut last.borrow_mut()); } true })?;
+            println!("{}", to.display());
+            Ok(()) }
         "list" => { let (c, kho) = (store::catalog()?, store::dir()?);
             for a in &c.apps { println!("{:<16} {}{}", a.id, a.name, if store::has_app(&kho, a) { "  (có trong kho)" } else { "" }); }
             for o in &c.office { println!("{:<16} {} [{}]{}", o.id, o.name, o.parts.join("+"), if store::has_office(&kho, o) { "  (có trong kho)" } else { "" }); }

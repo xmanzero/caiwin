@@ -29,9 +29,15 @@ pub struct Job {
     /// Vùng tạm là phân vùng riêng do thu nhỏ ổ Windows: Windows mới phải xoá nó đi.
     #[serde(default)]
     pub temp_stage: Option<TempStage>,
+    /// Ký tự của các ổ khác trong Windows cũ, để Windows mới trả lại đúng như trước.
+    #[serde(default)]
+    pub letters: Vec<DriveLetter>,
     /// GUID mục khởi động WinPE trong BCD, để đặt làm mặc định trước khi format.
     pub pe_boot_entry: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DriveLetter { pub letter: char, pub partition: PartitionRef }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

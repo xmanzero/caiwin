@@ -1,5 +1,5 @@
 use crate::{backup, drivers::{self, Keep}, stage::{self, Created}, store};
-use caiwin_core::{catalog::{CHOSEN_FILE, Catalog, PAYLOAD_DIR}, disk::Partition, drive::Drive, job::{AFTER_DIR, Image, JOB_VERSION, Job, Phase, STAGE_DIR, State, TempStage}};
+use caiwin_core::{catalog::{CHOSEN_FILE, Catalog, Install, PAYLOAD_DIR}, disk::{Partition, PartitionRef, locate}, drive::Drive, job::{AFTER_DIR, DriveLetter, Image, JOB_VERSION, Job, Phase, STAGE_DIR, State, TempStage}};
 use caiwin_image::{iso::Iso, wim::Wim};
 use caiwin_winsys::{disk, machine, volume};
 use sha2::{Digest, Sha256};
@@ -63,19 +63,60 @@ fn file(opt: &Opt, key: &str) -> Step<PathBuf> {
 }
 
 /// Nguồn cài: ISO đang gắn, hoặc các file đã tách sẵn.
-struct Source { image: PathBuf, pe: PathBuf, sdi: PathBuf, sxs: Option<PathBuf>, _iso: Option<Iso> }
+struct Source { image: PathBuf, boot: Boot, _iso: Option<Iso> }
+
+/// Phần khởi động của bộ cài.
+enum Boot {
+    Files { pe: PathBuf, sdi: PathBuf, sxs: Option<PathBuf> },
+    /// File .esd của Microsoft: mọi thứ nằm chung. pe, media: số thứ tự image.
+    Inside { pe: u32, media: u32 },
+}
+/// boot.wim tách từ file .esd, ước tính dư.
+const INSIDE_BOOT: u64 = 900 << 20;
 
 impl Source {
     fn new(opt: &Opt) -> Step<Self> {
-        if !opt.contains_key("iso") { return Ok(Self { image: file(opt, "image")?, pe: file(opt, "pe")?, sdi: file(opt, "sdi")?, sxs: None, _iso: None }); }
-        let iso = Iso::open(&file(opt, "iso")?).map_err(|e| format!("gắn ISO: {e}"))?;
+        if !opt.contains_key("iso") { return Ok(Self { image: file(opt, "image")?, boot: Boot::Files { pe: file(opt, "pe")?, sdi: file(opt, "sdi")?, sxs: None }, _iso: None }); }
+        let path = file(opt, "iso")?;
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("esd")) {
+            let all = Wim::open(&path)?.images()?;
+            // Ba image đầu: file của bộ cài, WinPE, WinPE kèm trình cài. Dùng image WinPE cuối, giống image khởi động trong boot.wim của ISO.
+            let pe = all.iter().rfind(|i| i.setup && !i.build.is_empty()).map(|i| i.index);
+            let media = all.iter().find(|i| i.setup && i.build.is_empty()).map(|i| i.index);
+            let (Some(pe), Some(media)) = (pe, media) else { return Err("file .esd này không kèm phần khởi động. Hãy dùng file ISO, hoặc tải bằng nút Tải về".into()) };
+            return Ok(Self { image: path, boot: Boot::Inside { pe, media }, _iso: None });
+        }
+        let iso = Iso::open(&path).map_err(|e| format!("gắn ISO: {e}"))?;
         let root = PathBuf::from(&iso.root);
         let image = ["install.wim", "install.esd"].map(|f| root.join("sources").join(f)).into_iter().find(|p| p.is_file())
             .ok_or("ISO không có install.wim hoặc install.esd")?;
         let (pe, sdi) = (root.join("sources\\boot.wim"), root.join("boot\\boot.sdi"));
         if !pe.is_file() || !sdi.is_file() { return Err("ISO thiếu boot.wim hoặc boot.sdi".into()); }
-        Ok(Self { image, pe, sdi, sxs: Some(root.join("sources\\sxs")), _iso: Some(iso) })
+        Ok(Self { image, boot: Boot::Files { pe, sdi, sxs: Some(root.join("sources\\sxs")) }, _iso: Some(iso) })
     }
+
+    /// Dung lượng file cài và file khởi động.
+    fn bytes(&self, size: impl Fn(&PathBuf) -> u64) -> u64 {
+        size(&self.image) + match &self.boot { Boot::Files { pe, sdi, .. } => size(pe) + size(sdi), Boot::Inside { .. } => INSIDE_BOOT }
+    }
+
+    /// Đặt boot.wim và boot.sdi vào vùng tạm.
+    fn boot_to(&self, dir: &Path) -> Step {
+        let (wim, sdi_to) = (dir.join("boot.wim"), dir.join("boot.sdi"));
+        match &self.boot {
+            Boot::Files { pe, sdi, .. } => { copy(pe, &wim)?; copy(sdi, &sdi_to)?; }
+            Boot::Inside { pe, media } => { let w = Wim::open(&self.image)?; remove(&wim)?; w.export_boot(*pe, &wim)?; remove(&sdi_to)?; w.extract(*media, "\\boot\\boot.sdi", dir)?; }
+        }
+        Ok(())
+    }
+}
+
+/// Windows 11 24H2 trở đi không khởi động được trên CPU không có SSE4.2.
+fn cpu_problem(build: &str, sse42: bool) -> Option<String> {
+    (!sse42 && build.parse::<u32>().is_ok_and(|b| b >= 26100)).then(|| "CPU máy này quá cũ (không có SSE4.2), bản Windows này cài xong sẽ không khởi động được. Hãy chọn Windows 10".into())
+}
+
+impl Source {
 }
 
 pub use caiwin_image::wim::ImageInfo;
@@ -84,7 +125,7 @@ pub use caiwin_image::wim::ImageInfo;
 pub fn images(opt: &Opt) -> Step<Vec<ImageInfo>> {
     let iso;
     let image = if opt.contains_key("iso") { iso = Source::new(opt)?; iso.image.clone() } else { file(opt, "image")? };
-    Wim::open(&image)?.images()
+    Ok(Wim::open(&image)?.images()?.into_iter().filter(|i| !i.setup).collect())
 }
 
 /// Tên các ứng dụng Store kèm sẵn trong một bản Windows, ví dụ Microsoft.BingNews.
@@ -176,6 +217,8 @@ impl Plan {
         let chosen = images.into_iter().find(|i| i.index == index).ok_or(format!("bộ cài không có bản số {index}"))?;
         if chosen.arch != "9" { return Err("chỉ hỗ trợ Windows x64".into()); }
         if chosen.bytes + (10 << 30) > target.reference.size { return Err(format!("phân vùng cài quá nhỏ cho {}", chosen.name)); }
+        if let Some(e) = cpu_problem(&chosen.build, std::is_x86_feature_detected!("sse4.2") && std::is_x86_feature_detected!("popcnt")) { return Err(e); }
+        if chosen.setup { return Err(format!("image số {index} không phải Windows để cài")); }
         let edition = format!("{} build {}", chosen.name, chosen.build);
         let unattend = opt.contains_key("unattend").then(|| file(opt, "unattend")).transpose()?;
         let stage = stage_dir(stage_letter.unwrap_or(target_letter));
@@ -184,7 +227,7 @@ impl Plan {
         if let Some(d) = &extra { drivers::check_extra(d, &stage)?; }
         // Chỉ tính file chưa nằm sẵn trong vùng tạm, cộng 10% dự phòng.
         let files_size = |p: &PathBuf| if same_file(p, &stage.join(p.file_name().unwrap_or_default())) { 0 } else { fs::metadata(p).map_or(0, |m| m.len()) };
-        let need = [&source.image, &source.pe, &source.sdi].into_iter().map(files_size).sum::<u64>() / 10 * 11 + (64 << 20);
+        let need = source.bytes(files_size) / 10 * 11 + (64 << 20);
         let files = need;
         let need = need + extra.as_deref().map_or(Ok(0), drivers::size)? + drivers::estimate(keep)? / 10 * 11;
         let chosen = picked(opt)?;
@@ -252,7 +295,8 @@ impl Plan {
 
         let sha256 = copy_with(&self.source.image, &dir.join("install.wim"), &|r| report("Đang chép file cài", r))?;
         let boot = dir.join("boot.wim");
-        copy(&self.source.pe, &boot)?;
+        if !report("Đang lấy phần khởi động", 0.0) { return Err(STOPPED.into()); }
+        self.source.boot_to(&dir)?;
         let shell = dir.join("winpeshl.ini");
         write(&shell, WINPESHL.as_bytes())?;
         let mut storage = Vec::new();
@@ -262,7 +306,6 @@ impl Plan {
         let mut files = vec![(self.agent.as_path(), "\\caiwin\\pe-agent.exe"), (shell.as_path(), "\\Windows\\System32\\winpeshl.ini")];
         files.extend(storage.iter().map(|(from, to)| (from.as_path(), to.as_str())));
         Wim::patch_boot(&boot, &files)?;
-        copy(&self.source.sdi, &dir.join("boot.sdi"))?;
         if let Some(u) = &self.unattend { copy(u, &dir.join("unattend.xml"))?; }
 
         copy(&bundled("caiwin-cli.exe")?, &dir.join("caiwin-cli.exe"))?;
@@ -271,7 +314,17 @@ impl Plan {
         let mut carry = Vec::new();
         remove(&dir.join(CHOSEN_FILE))?;
         if !self.chosen.is_empty() {
-            store::copy(&self.chosen, &dir.join(PAYLOAD_DIR), self.source.sxs.as_deref(), report)?;
+            let inside = dir.join("sxs-tam");
+            let sxs = match &self.source.boot {
+                Boot::Files { sxs, .. } => sxs.clone(),
+                Boot::Inside { media, .. } => {
+                    drivers::clean(&inside)?;
+                    if self.chosen.apps.iter().any(|a| a.install == Install::Netfx3) { fs::create_dir_all(&inside).map_err(|e| e.to_string())?; Wim::open(&self.source.image)?.extract(*media, "\\sources\\sxs", &inside)?; }
+                    Some(inside.join("sxs"))
+                }
+            };
+            store::copy(&self.chosen, &dir.join(PAYLOAD_DIR), sxs.as_deref(), report)?;
+            drivers::clean(&inside)?;
             copy(&bundled("caiwin.exe")?, &dir.join("caiwin.exe"))?;
             write(&dir.join(CHOSEN_FILE), &serde_json::to_vec_pretty(&self.chosen).map_err(|e| e.to_string())?)?;
             carry = ["caiwin.exe", CHOSEN_FILE, PAYLOAD_DIR].map(String::from).to_vec();
@@ -284,7 +337,7 @@ impl Plan {
             // Thu nhỏ ổ cài thì tham chiếu của nó đổi theo.
             boot: if self.boot.reference == self.target.reference { target.reference.clone() } else { self.boot.reference.clone() },
             image: Image { file: "install.wim".into(), index: self.index, sha256 },
-            unattend: self.unattend.as_ref().map(|_| "unattend.xml".into()), drivers: sets, carry, temp_stage: temp.filter(|_| !self.keep_stage).cloned(), pe_boot_entry: Some(entry.clone()),
+            unattend: self.unattend.as_ref().map(|_| "unattend.xml".into()), drivers: sets, carry, letters: letters(&[Some(&target.reference), temp.filter(|_| !self.keep_stage).map(|t| &t.partition)]), temp_stage: temp.filter(|_| !self.keep_stage).cloned(), pe_boot_entry: Some(entry.clone()),
         };
         let text = serde_json::to_string_pretty(&job).map_err(|e| e.to_string())?;
         Job::parse(&text)?;
@@ -306,7 +359,7 @@ impl Plan {
 /// Dung lượng cần cho file cài và driver, để giao diện so với từng ổ trước khi người dùng chọn ổ.
 pub fn need(opt: &Opt) -> Step<u64> {
     let source = Source::new(opt)?;
-    let files = [&source.image, &source.pe, &source.sdi].into_iter().map(|p| fs::metadata(p).map_or(0, |m| m.len())).sum::<u64>();
+    let files = source.bytes(|p| fs::metadata(p).map_or(0, |m| m.len()));
     let extra = opt.get("driver-dir").map_or(Ok(0), |d| drivers::size(Path::new(d)))?;
     Ok(files / 10 * 11 + (64 << 20) + extra + drivers::estimate(Keep::parse(opt.get("drivers").map_or("all", String::as_str))?)? / 10 * 11 + store::size(&picked(opt)?)?.0)
 }
@@ -361,6 +414,11 @@ pub fn finish() -> Step {
     let log = |line: &str| { let _ = fs::OpenOptions::new().create(true).append(true).open(dir.join("caiwin.log")).and_then(|mut f| { f.write_all(format!("[caiwin] {line}\r\n").as_bytes())?; f.sync_all() }); };
     // Sau khi mất điện, lệnh đăng nhập đầu và tác vụ dự phòng có thể cùng chạy: chỉ một bên được làm.
     let Ok(_lock) = fs::OpenOptions::new().create(true).write(true).truncate(false).share_mode(0).open(dir.join("don.lock")) else { return Ok(()) };
+    // Trước phần khôi phục và cài phần mềm, để chúng thấy đúng ổ. Không trả được thì vẫn dọn tiếp.
+    match exe.to_string_lossy().chars().next().ok_or("không rõ ổ Windows".to_string()).and_then(|c| return_letters(&job, c)) {
+        Ok(did) => log(&format!("ky-tu-o {}", if did.is_empty() { "giu-nguyen".into() } else { did.join(" ") })),
+        Err(e) => log(&format!("ky-tu-o LOI {e}")),
+    }
     let work = || -> Step {
         remove_boot(dir)?;
         let Some(stage) = &job.temp_stage else {
@@ -406,6 +464,19 @@ pub fn cancel(opt: &Opt) -> Step<String> {
     remove_boot(&dir)?;
     for f in ["job.json", "state.json"] { remove(&dir.join(f))?; }
     Ok(if stage::remove_marked(&dir)? { "Đã huỷ, đã xoá vùng tạm và trả lại dung lượng".into() } else { format!("Đã huỷ. File cài vẫn còn trong {}", dir.display()) })
+}
+
+/// Ký tự hiện tại của mọi phân vùng, trừ những phân vùng sẽ không còn.
+fn letters(skip: &[Option<&PartitionRef>]) -> Vec<DriveLetter> {
+    disk::partitions().into_iter().filter(|p| !skip.contains(&Some(&p.reference)))
+        .filter_map(|p| Some(DriveLetter { letter: volume::letter(&volume::find(&p)?)?.chars().next()?, partition: p.reference })).collect()
+}
+
+/// Windows mới tự phát ký tự theo thứ tự nhận ổ, máy có hai đĩa hay bị đổi D: với E:. Ổ đã rút ra thì bỏ qua.
+fn return_letters(job: &Job, system: char) -> Result<Vec<String>, String> {
+    let all = disk::partitions();
+    let wanted: Vec<_> = job.letters.iter().filter_map(|l| Some((l.letter, volume::find(locate(&all, &l.partition).ok()?)?))).collect();
+    volume::restore_letters(&wanted, system).map_err(|e| e.to_string())
 }
 
 fn stage_dir(letter: char) -> PathBuf { PathBuf::from(format!("{letter}:\\{STAGE_DIR}")) }
@@ -497,6 +568,11 @@ fn remove_boot(dir: &Path) -> Step {
 #[cfg(test)]
 mod tests {
     use super::guid_in;
+    #[test] fn cpu_cu_khong_cai_ban_moi() {
+        use super::cpu_problem;
+        assert!(cpu_problem("26300", false).is_some());
+        assert!(cpu_problem("26300", true).is_none() && cpu_problem("22631", false).is_none() && cpu_problem("19041", false).is_none());
+    }
     #[test] fn doc_guid_moi_ngon_ngu() {
         let g = "{c03a631b-0409-11f2-907b-345a604670e6}";
         assert_eq!(guid_in(&format!("Mục nhập {g} đã được tạo.")).as_deref(), Some(g));

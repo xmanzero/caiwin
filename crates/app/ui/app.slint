@@ -40,7 +40,7 @@ component Install inherits HorizontalLayout {
     VerticalLayout {
         spacing: 12px; horizontal-stretch: 3; preferred-width: 0px; min-width: 520px; alignment: start;
         Card {
-            title: "1. Bộ cài Windows"; hint: "File ISO bạn đã chuẩn bị";
+            title: "1. Bộ cài Windows"; hint: "Chọn file ISO có sẵn, hoặc tải từ Microsoft";
             HorizontalLayout {
                 spacing: 8px;
                 Rectangle {
@@ -48,6 +48,25 @@ component Install inherits HorizontalLayout {
                     Text { x: 10px; width: parent.width - 20px; text: S.iso == "" ? "Chưa chọn file" : S.iso; font-size: 14px; color: S.iso == "" ? #76849a : C.ink; overflow: elide; }
                 }
                 Btn { text: "Chọn file"; clicked => { S.pick-iso(); } }
+                Rectangle {
+                    horizontal-stretch: 0;
+                    HorizontalLayout { Btn { text: "Tải về"; clicked => { wins.show(); } } }
+                    wins := PopupWindow {
+                        x: parent.width - self.width; y: parent.height + 2px; width: 380px; height: S.windows.length * 50px + 8px;
+                        Rectangle {
+                            background: C.card; border-width: 1px; border-color: C.line; border-radius: 6px;
+                            VerticalLayout {
+                                padding: 4px;
+                                for w[n] in S.windows: Rectangle {
+                                    height: 50px; background: hit.has-hover ? C.tint : transparent; border-radius: 4px;
+                                    Text { x: 10px; y: 6px; text: w.name; font-size: 14px; color: C.ink; }
+                                    Text { x: 10px; y: 27px; width: parent.width - 20px; text: w.note; font-size: 12px; color: C.soft; overflow: elide; }
+                                    hit := TouchArea { mouse-cursor: pointer; clicked => { S.get-windows(w.id); } }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if S.editions.length > 0: HorizontalLayout {
                 spacing: 8px;
@@ -232,6 +251,9 @@ export global S {
     in-out property <string> iso;
     in-out property <[string]> editions;
     in-out property <int> edition;
+    // Số thứ tự thật trong bộ cài của từng dòng ở editions.
+    in-out property <[int]> edition-ids;
+    in-out property <[Item]> windows; callback get-windows(string);
     in-out property <[DiskRow]> disks;
     in-out property <string> target: "C";
     in-out property <[DriveRow]> drives;
@@ -262,7 +284,7 @@ export global S {
     in-out property <string> cpu; in-out property <string> ram; in-out property <string> gpu;
     in-out property <string> secure; in-out property <bool> vmd; in-out property <string> bitlocker; in-out property <string> oem;
     // Thanh dưới: problem khác rỗng thì chưa cài được.
-    in-out property <string> problem: "Chọn file ISO để bắt đầu";
+    in-out property <string> problem: "Chọn hoặc tải bộ cài Windows để bắt đầu";
     in-out property <string> summary;
     in-out property <string> warning;
     in-out property <bool> busy;

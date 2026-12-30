@@ -16,6 +16,8 @@ pub struct Catalog {
     pub version: u32,
     /// Office Deployment Tool.
     pub office_tool: Option<Tool>,
+    /// Bộ cài Windows tải về được.
+    #[serde(default)] pub windows: Vec<Windows>,
     #[serde(default)] pub apps: Vec<App>,
     #[serde(default)] pub office: Vec<Office>,
     #[serde(default)] pub tweaks: Vec<Tweak>,
@@ -23,6 +25,11 @@ pub struct Catalog {
     /// Bản sao lưu cần khôi phục vào Windows mới. Chỉ có trong sau-cai.json.
     #[serde(default)] pub restore: Option<Restore>,
 }
+
+/// file: .iso, hoặc .esd của Microsoft. Bắt buộc có sha256, nên link http cũng được (máy chủ của Microsoft, máy chủ của tiệm).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Windows { pub id: String, pub name: String, #[serde(default)] pub note: String, pub file: String, pub url: String, pub sha256: String, pub mb: u32 }
 
 /// path: đường dẫn trong ổ, không có ký tự ổ vì Windows mới có thể đặt ký tự khác.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -137,6 +144,12 @@ impl Catalog {
             if url.is_some_and(|u| !u.starts_with("https://")) { return Err(format!("{CATALOG_FILE}: link của {file} phải là https")); }
             if url.is_some() && signer.is_none() && sha.is_none() { return Err(format!("{CATALOG_FILE}: {file} có link tải thì phải có signer hoặc sha256")); }
         }
+        for w in &self.windows {
+            let kind = w.file.to_ascii_lowercase();
+            if !plain(&w.id) || !seen.insert(&w.id) || !plain(&w.file) || !(kind.ends_with(".iso") || kind.ends_with(".esd")) || !(w.url.starts_with("https://") || w.url.starts_with("http://")) || w.sha256.len() != 64 {
+                return Err(format!("{CATALOG_FILE}: bộ cài Windows \"{}\" không hợp lệ (cần file .iso hoặc .esd, link và sha256)", w.id));
+            }
+        }
         for o in &self.office {
             if o.parts.is_empty() || !o.parts.iter().chain(&o.chosen).all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric())) { return Err(format!("{CATALOG_FILE}: danh sách ứng dụng của {} không hợp lệ", o.name)); }
         }
@@ -155,7 +168,7 @@ impl Catalog {
         let ids: Vec<_> = split.iter().map(|s| s.0).collect();
         let has = |id: &str| ids.contains(&id);
         let mut c = Self {
-            version: self.version, restore: None, office_tool: self.office_tool.clone(),
+            version: self.version, restore: None, windows: Vec::new(), office_tool: self.office_tool.clone(),
             apps: self.apps.iter().filter(|a| has(&a.id)).cloned().collect(), office: self.office.iter().filter(|o| has(&o.id)).cloned().collect(),
             tweaks: self.tweaks.iter().filter(|t| has(&t.id)).cloned().collect(), bloat: self.bloat.iter().filter(|b| has(&b.id)).cloned().collect(),
         };

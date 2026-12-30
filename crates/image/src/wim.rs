@@ -19,6 +19,10 @@ struct Api {
     add_tree: unsafe extern "C" fn(Handle, i32, *const u16, *const u16, i32) -> i32,
     overwrite: unsafe extern "C" fn(Handle, i32, u32) -> i32,
     iterate: unsafe extern "C" fn(Handle, i32, *const u16, i32, unsafe extern "C" fn(*const Entry, *mut c_void) -> i32, *mut c_void) -> i32,
+    create: unsafe extern "C" fn(i32, *mut Handle) -> i32,
+    export: unsafe extern "C" fn(Handle, i32, Handle, *const u16, *const u16, i32) -> i32,
+    write: unsafe extern "C" fn(Handle, *const u16, i32, i32, u32) -> i32,
+    extract: unsafe extern "C" fn(Handle, i32, *const u16, *const *const u16, usize, i32) -> i32,
     error: unsafe extern "C" fn(i32) -> *const u16,
     free: unsafe extern "C" fn(Handle),
 }
@@ -35,7 +39,7 @@ fn load() -> Result<Api, String> {
     if module.is_null() { return Err(format!("không nạp được {}: {}", dll.display(), std::io::Error::last_os_error())); }
     macro_rules! get { ($n:literal) => { unsafe { std::mem::transmute(GetProcAddress(module, $n.as_ptr().cast()).ok_or("libwim-15.dll sai phiên bản")?) } } }
     Ok(Api { open: get!(c"wimlib_open_wim"), info: get!(c"wimlib_get_wim_info"), property: get!(c"wimlib_get_image_property"),
-        add_tree: get!(c"wimlib_add_tree"), overwrite: get!(c"wimlib_overwrite"), iterate: get!(c"wimlib_iterate_dir_tree"), error: get!(c"wimlib_get_error_string"), free: get!(c"wimlib_free") })
+        add_tree: get!(c"wimlib_add_tree"), overwrite: get!(c"wimlib_overwrite"), iterate: get!(c"wimlib_iterate_dir_tree"), create: get!(c"wimlib_create_new_wim"), export: get!(c"wimlib_export_image"), write: get!(c"wimlib_write"), extract: get!(c"wimlib_extract_paths"), error: get!(c"wimlib_get_error_string"), free: get!(c"wimlib_free") })
 }
 
 fn api() -> Result<&'static Api, String> {
@@ -44,7 +48,7 @@ fn api() -> Result<&'static Api, String> {
 }
 
 #[derive(Debug)]
-pub struct ImageInfo { pub index: u32, pub name: String, pub build: String, pub arch: String, pub bytes: u64 }
+pub struct ImageInfo { pub index: u32, pub name: String, pub build: String, pub arch: String, pub bytes: u64, /** Không phải Windows để cài: WinPE, hoặc phần file của bộ cài. */ pub setup: bool }
 
 pub struct Wim { handle: Handle, api: &'static Api }
 
@@ -74,6 +78,7 @@ impl Wim {
         Ok((1..=self.info()?.image_count).map(|i| ImageInfo {
             index: i, name: self.prop(i, "NAME"), build: self.prop(i, "WINDOWS/VERSION/BUILD"),
             arch: self.prop(i, "WINDOWS/ARCH"), bytes: self.prop(i, "TOTALBYTES").parse().unwrap_or(0),
+            setup: matches!(self.prop(i, "WINDOWS/INSTALLATIONTYPE").as_str(), "" | "WindowsPE"),
         }).collect())
     }
 
@@ -88,6 +93,26 @@ impl Wim {
         let mut out: Vec<String> = Vec::new();
         self.check(unsafe { (self.api.iterate)(self.handle, image as i32, wide(dir).as_ptr(), CHILDREN, add, (&raw mut out).cast()) }, &format!("đọc {dir} trong bộ cài"))?;
         Ok(out)
+    }
+
+    /// Tách một image ra thành boot.wim. File .esd nén kiểu LZMS, trình khởi động không đọc được nên phải nén lại kiểu LZX.
+    pub fn export_boot(&self, image: u32, to: &Path) -> Result<(), String> {
+        const LZX: i32 = 2;
+        const BOOT: i32 = 1;
+        const FSYNC: i32 = 0x20;
+        const ALL: i32 = -1;
+        let mut new = Self { handle: null_mut(), api: self.api };
+        self.check(unsafe { (self.api.create)(LZX, &mut new.handle) }, "tạo boot.wim")?;
+        self.check(unsafe { (self.api.export)(self.handle, image as i32, new.handle, null_mut(), null_mut(), BOOT) }, "tách WinPE khỏi bộ cài")?;
+        self.check(unsafe { (self.api.write)(new.handle, wide(&to.to_string_lossy()).as_ptr(), ALL, FSYNC, 0) }, "ghi boot.wim")
+    }
+
+    /// Chép một file hoặc thư mục trong image ra thư mục `to`.
+    pub fn extract(&self, image: u32, path: &str, to: &Path) -> Result<(), String> {
+        const NO_ACLS: i32 = 0x40;
+        const FLAT: i32 = 0x0020_0000;
+        let name = wide(path);
+        self.check(unsafe { (self.api.extract)(self.handle, image as i32, wide(&to.to_string_lossy()).as_ptr(), &name.as_ptr(), 1, NO_ACLS | FLAT) }, &format!("lấy {path} khỏi bộ cài"))
     }
 
     /// Chép các file hoặc cả thư mục vào image khởi động của boot.wim, thay file cũ nếu có.
