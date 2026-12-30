@@ -193,7 +193,8 @@ Nên mua chứng thư ký số: tool sửa boot, format ổ và gỡ Defender r�
 | Sửa `boot.wim` của ISO có làm hỏng Secure Boot? | **Không.** Máy ảo và máy thật đều vào được khi Secure Boot bật |
 | Khởi động một lần từ ổ cứng qua BCD? | **Được** trên máy thử số 1. Đi và về Windows cũ mất 45 giây, mục mặc định không đổi |
 | Ký tự ổ có đổi trong WinPE? | **Có.** D: của máy thật thành C:. Không bao giờ dùng ký tự ổ để chọn nơi format |
-| Tin nhắn Zalo, tiện ích Chrome sau khi cài lại | Chưa thử |
+| Tin nhắn Zalo sau khi cài lại | Còn, phải đăng nhập lại (mục 16) |
+| Tiện ích Chrome sau khi cài lại | Chưa thử |
 | BitLocker chỉ tạm ngưng có đủ? | Chưa thử |
 
 Đã thử với `boot.wim` của Windows 11 23H2. Chưa thử BIOS cũ và máy có VMD.
@@ -331,7 +332,7 @@ Chưa thử: các bản Office khác, Windows 10, máy thật.
 - Khôi phục không ghi đè: file trùng tên khác nội dung được lưu thêm chữ "(sao lưu)". Zalo, Chrome đã có dữ liệu thì từ chối, vì trộn hai cơ sở dữ liệu sẽ hỏng cả hai.
 - Zalo, Chrome đang mở thì không sao lưu.
 - Chrome chỉ lấy dấu trang, lịch sử, biểu tượng trang và tên hồ sơ. Không lấy mật khẩu, phiên đăng nhập, email.
-- Zalo lấy `%AppData%\ZaloData` trừ bộ nhớ đệm. **Tin nhắn chưa thử với tài khoản thật.** Khoá mã hoá trong `Local State` gắn với Windows cũ nên nhiều khả năng phải đăng nhập lại.
+- Zalo lấy `%AppData%\ZaloData` trừ bộ nhớ đệm. **Đã thử với tài khoản thật trên máy Gen 12 (30/12/2026, Zalo 26.12.20, một tài khoản, 267 MB):** cài lại Windows xong Zalo đòi đăng nhập lại; đăng nhập đúng tài khoản cũ, không đồng bộ từ điện thoại, tin nhắn và ảnh cũ còn đủ. Khôi phục vào bản Zalo cũ hơn bản đã sao lưu thì chưa thử, nên link Zalo trong danh mục phải theo kịp bản mới.
 - Wi-Fi xuất kèm mật khẩu dạng chữ thường, nằm trong thư mục sao lưu.
 
 **Nối với cài Windows** (`auto_copy`, `prepare --restore`): sao lưu trước, thiếu một file cũng dừng khi chưa xoá gì. Windows mới tìm bản sao lưu theo mã trong `manifest.json` (ký tự ổ có thể đổi, USB nhận chậm: chờ tới 60 giây), khôi phục trước khi cài phần mềm. Tab 1 đã nạp lại mọi driver thì bỏ qua phần driver.

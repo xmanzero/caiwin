@@ -73,7 +73,7 @@ pub fn sources(target: char) -> Vec<Source> {
         let inside = crate::prepare::on_drive(&dir, target);
         out.push(Source { id, name, note: if inside { String::new() } else { format!("Nằm ở {}, không bị xoá", dir.display()) }, group: Group::Folder, recommend: inside });
     }
-    if zalo_dir().is_dir() { out.push(Source { id: "zalo", name: "Zalo PC", note: "File, ảnh đã nhận. Tin nhắn chưa chắc khôi phục được, hãy sao lưu thêm trong chính Zalo".into(), group: Group::App, recommend: true }); }
+    if zalo_dir().is_dir() { out.push(Source { id: "zalo", name: "Zalo PC", note: "Tin nhắn, ảnh, file đã nhận. Cài xong phải đăng nhập lại đúng tài khoản cũ".into(), group: Group::App, recommend: true }); }
     if !chrome_profiles().is_empty() { out.push(Source { id: "chrome", name: "Google Chrome", note: format!("Dấu trang, lịch sử của {} hồ sơ. Mật khẩu không mang theo được, hãy bật đồng bộ Google", chrome_profiles().len()), group: Group::App, recommend: true }); }
     out
 }
