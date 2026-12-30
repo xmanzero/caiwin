@@ -1,0 +1,205 @@
+# Thiết kế tool cài Windows tự động (bản nháp 2, 30/12/2026)
+
+Trạng thái: **chờ chốt các quyết định ở mục 10**. Đang ở giai đoạn 0, kết quả ở mục 13. Bản 2 đã gộp các ý từ `design_spec.md`; khác biệt ghi ở mục 11.
+Dấu 🧪 = giả định phải thử trước khi dựa vào.
+
+## 1. Mục tiêu
+
+- Cài lại Windows 10/11 x64 từ ngay trong Windows đang chạy, không cần USB.
+- Người dùng chọn một lần rồi bấm cài. Máy tự chạy tới Desktop, có driver, phần mềm, tuỳ chỉnh và dữ liệu cũ.
+- Người dùng chính: kỹ thuật viên cửa hàng máy tính.
+
+Chưa làm: ARM64, Windows 7/8, Windows 32-bit, công cụ crack bản quyền.
+
+## 2. Luồng cài đặt
+
+Windows không thể tự format ổ nó đang chạy, nên phải khởi động lại vào một WinPE nằm trong RAM.
+
+| Bước | Chạy ở đâu | Việc |
+|---|---|---|
+| A. Kiểm tra | Windows cũ | Quyền admin, UEFI/BIOS, BitLocker, pin/nguồn, dung lượng, VMD, file cài hợp lệ |
+| B. Chuẩn bị | Windows cũ | Tạo vùng tạm, chép file cài, tải phần mềm, xuất driver, sao lưu dữ liệu, tạo WinPE |
+| C. Hẹn khởi động | Windows cũ | Thêm mục boot WinPE dùng **một lần**, khởi động lại |
+| D. Cài | WinPE | Nạp driver ổ đĩa, tìm đúng phân vùng, kiểm tra lại, format, bung image, nạp driver, tạo boot |
+| E. Hoàn thiện | Windows mới | Cài phần mềm/Office, áp tuỳ chỉnh, khôi phục dữ liệu, dọn vùng tạm, hiện báo cáo |
+
+Cài sang phân vùng **khác** C: đang chạy về lý thuyết không cần WinPE. Bản đầu vẫn đi qua WinPE để chỉ có một luồng phải kiểm thử, và vì DISM của Windows cũ có thể cũ hơn image (Windows 10 không nên xử lý image Windows 11). Cài trực tiếp để sau, chỉ bật khi DISM đủ mới.
+
+### WinPE lấy từ đâu
+Lấy `sources\boot.wim` trong chính ISO người dùng chọn. Không phải phân phối lại WinPE, và boot loader có chữ ký Microsoft nên giữ được Secure Boot.
+Thêm chương trình của ta và `winpeshl.ini` vào bằng wimlib, không cần mount. ISO thiếu `boot.wim` thì dùng `Winre.wim` của máy.
+
+### Vùng tạm nằm ở đâu
+Dung lượng cần **được tính, không cố định**: file cài + boot.wim + driver + Office + phần mềm + dữ liệu sao lưu + 10% dự phòng. Riêng ISO trong ảnh mẫu đã 10,5 GB.
+
+1. Có phân vùng khác C:, đủ chỗ, không khoá BitLocker: dùng thư mục `CaiWin.tmp` ở đó.
+2. Chỉ có C:: thu nhỏ C:, tạo phân vùng tạm ngay sau C:, cài xong thì xoá và nối lại vào C:.
+3. Không thu nhỏ đủ: báo cần ổ ngoài. Không cố làm tiếp.
+
+Hỏi Windows mức thu nhỏ tối đa trước (`MSFT_Partition.GetSupportedSize`), vì pagefile, hiberfil và shadow copy thường chặn. Máy một ổ C: có nhiều dữ liệu cần sao lưu thì gần như luôn cần ổ ngoài.
+
+## 3. An toàn dữ liệu (phần quan trọng nhất)
+
+- **Nhận diện phân vùng bằng GUID đĩa + GUID phân vùng + offset + dung lượng**, không bằng ký tự ổ. Trong WinPE, C: có thể thành D:. Lệch một thông số là dừng.
+- Đĩa MBR dùng chữ ký đĩa + offset + dung lượng.
+- Số thứ tự đĩa (`Disk 0`) và nhãn chỉ để hiển thị: số đĩa có thể đổi trong WinPE, bắt khớp sẽ dừng oan.
+- Không cho chọn phân vùng chứa ISO, bản sao lưu hoặc vùng tạm làm nơi cài.
+- Xuất bản sao BCD (`bcdedit /export`) trước khi sửa.
+- **Trước khi format** phải xong hết: kiểm hash image, đủ driver, đủ dữ liệu sao lưu. Hỏng ở đây thì khởi động lại về Windows cũ, không mất gì.
+- **Ngay trước khi format**: đổi WinPE thành mục boot mặc định. Mất điện giữa chừng thì bật lại sẽ vào WinPE và làm lại từ image.
+- Mỗi bước ghi vào `state.json` trong vùng tạm; các bước phải chạy lại được.
+- Màn hình xác nhận ghi rõ tên đĩa, dung lượng, nhãn phân vùng sẽ bị xoá và những thư mục **không** được sao lưu.
+- Có chế độ **chạy thử**: làm hết bước kiểm tra, in kế hoạch, không ghi gì.
+- BitLocker: tạm ngưng bảo vệ ổ C: trước khi sửa boot; vùng tạm phải không mã hoá. 🧪 Nếu tạm ngưng là đủ thì khỏi chờ giải mã cả ổ. Phân vùng dữ liệu đang khoá thì cảnh báo người dùng lưu khoá khôi phục.
+
+## 4. Kiến trúc mã nguồn
+
+```
+crates/
+  core/      kiểu dữ liệu, kế hoạch cài (JobPlan), state, log. Không gọi Windows API
+  winsys/    đĩa, BCD, BitLocker, driver, registry, firmware (crate `windows`)
+  image/     đọc ISO, WIM/ESD/SWM (wimlib qua FFI)
+  backup/    driver, thư mục người dùng, Zalo, Chrome
+  catalog/   danh mục phần mềm, Office, tuỳ chỉnh, bloatware (dữ liệu JSON)
+  app/       caiwin.exe: giao diện chính
+  pe-agent/  chạy trong WinPE
+  post-agent/ chạy trong Windows mới
+```
+
+`configs/branding.json` chứa tên, logo, chân trang để đổi thương hiệu không cần build lại. Tên thư mục và phân vùng tạm dùng tên trung tính.
+
+Ba chương trình nói chuyện qua một file `job.json` có số phiên bản. Giao diện chỉ tạo `JobPlan`; phần thực thi tách riêng nên test được và có thể thêm chế độ dòng lệnh.
+
+| Thành phần | Chọn | Lý do |
+|---|---|---|
+| Giao diện | **Slint**, vẽ bằng CPU | Một file exe; WinPE không có WebView2 hay OpenGL nên Tauri/egui không dùng chung được. Đã thử: chạy tốt (mục 13) |
+| Bung image | **wimlib** (DLL) | Đọc WIM/ESD/SWM, có tiến độ, sửa boot.wim không cần mount. Dự phòng `dism.exe` |
+| Đọc ISO | VirtDisk API, mount chỉ đọc | Có sẵn trong Windows |
+| Đĩa | Win32 IOCTL + Storage Management API (WMI) | Không phân tích chữ của `diskpart` (đổi theo ngôn ngữ) |
+| Boot | `bcdboot`, `bcdedit` | Công cụ chính thức, có trong WinPE |
+| Driver offline | `dism /Add-Driver` | Cách Microsoft hỗ trợ |
+
+## 5. Tab 1: Cài Windows
+
+- Thông tin máy: CPU, RAM, VMD, BitLocker, key OEM (bảng ACPI MSDM).
+- Chọn ISO/WIM/ESD, liệt kê phiên bản bên trong. Nút tải về mở nguồn chính thức của Microsoft.
+- Sơ đồ đĩa, chọn phân vùng Windows và EFI, tự tạo EFI nếu thiếu.
+- **VMD/IRST**: ưu tiên driver đang chạy trên chính máy đó, thiếu mới dùng bộ kèm theo Gen 11–15. Nạp ở hai nơi: WinPE (để thấy ổ) và Windows mới (tránh lỗi `INACCESSIBLE_BOOT_DEVICE`).
+- **Key OEM** chỉ ghi vào Unattend khi đúng phiên bản đang cài. Key Home mà cài Pro sẽ gây lỗi.
+- Tự sao lưu 3 nhóm driver thiết yếu (touchpad/Serial IO, mạng + Wi-Fi đã lưu, âm thanh) kể cả khi không dùng Tab 2.
+- Báo ISO có gói .NET 3.5 (`sources\sxs`) hay không.
+- **Unattend.xml**: sinh từ biểu mẫu, ghi vào `Windows\Panther`. Tên máy, tài khoản, múi giờ, bàn phím, bỏ qua OOBE và tài khoản Microsoft.
+- Mặc định đề xuất: tạo tài khoản admin riêng, chỉ tự đăng nhập đến khi cài xong. Kiểu "Administrator, luôn tự đăng nhập" vẫn có để chọn.
+
+## 6. Tab 2: Sao lưu, khôi phục
+
+| Mục | Khôi phục được | Hạn chế |
+|---|---|---|
+| Driver | Có | Driver VGA có thể chiếm hàng chục GB; chỉ lấy bản đang dùng |
+| Thư mục người dùng | Có | Lấy đường dẫn thật (có thể đã chuyển sang D: hoặc OneDrive); file OneDrive chưa tải về phải báo riêng |
+| Wi-Fi | Có | File xuất chứa mật khẩu dạng chữ thường, xoá ngay sau khi khôi phục |
+| Chrome | Dấu trang, lịch sử, tiện ích 🧪 | **Mật khẩu và phiên đăng nhập không mang theo được**: Chrome mã hoá gắn với Windows cũ. Nhắc bật đồng bộ Google hoặc tự xuất mật khẩu |
+| Zalo PC | File, ảnh đã nhận | Tin nhắn 🧪: cơ sở dữ liệu mã hoá, phải thử trên máy thật rồi mới hứa |
+
+Driver chia 6 nhóm theo `Class` trong file INF: máy in, mạng, đồ hoạ, âm thanh, ổ cứng/IRST, USB/Bluetooth/khác.
+Khi quét và chép thư mục phải bỏ qua junction (`My Music`, `My Pictures`...) để không lặp vô hạn, và dùng đường dẫn dài `\\?\`.
+Chế độ **nối mạch**: sao lưu trước khi cài, tự khôi phục sau khi cài. Sao lưu lỗi thì không được đi tiếp sang bước format.
+
+Bản sao lưu có `manifest.json` (đường dẫn, dung lượng, hash). Sao chép xong phải kiểm lại mới báo thành công. File đang mở thì yêu cầu đóng ứng dụng hoặc dùng VSS.
+
+## 7. Tab 3: Phần mềm, tuỳ chỉnh, bloatware
+
+Tất cả là **dữ liệu JSON, không viết cứng trong code**: thêm phần mềm không cần build lại.
+
+- Phần mềm: `id, tên, url, file có sẵn, tham số cài im lặng, cách kiểm tra đã cài`. File tải về **bắt buộc** khớp SHA-256, hoặc đúng chữ ký số của nhà phát hành (cho link luôn đổi bản như Chrome). Nguồn: thư mục `payloads/` trước, rồi link chính chủ. Winget chỉ là phương án cuối vì thường chưa sẵn sàng ngay lần đăng nhập đầu. Tải trước khi khởi động lại để vào Windows mới cài offline.
+- Danh mục cập nhật từ máy chủ phải **có chữ ký số**, vì nội dung chạy với quyền admin.
+- Tuỳ chỉnh chia 3 pha: sửa registry offline trong WinPE, DISM offline trong WinPE, và chạy trong Windows mới (dịch vụ, `HKCU`).
+- `post-agent` khởi chạy bằng `FirstLogonCommands` trong Unattend. **Không dựa vào `SetupComplete.cmd`**: Windows bỏ qua file này khi dùng key OEM.
+- Tuỳ chỉnh: mỗi mục ghi phiên bản Windows áp dụng, thao tác bật, thao tác hoàn tác, mức rủi ro. Mục không hợp với ISO đã chọn thì làm mờ.
+- Bloatware: gỡ gói cài sẵn khỏi image đã bung, trước lần khởi động đầu; danh sách đọc từ image thật. Trong Windows mới gỡ tiếp phần còn sót và đặt policy chặn tự cài lại.
+
+Mục cần ghi cảnh báo trên giao diện:
+- Tắt Defender: 🧪 Windows mới có thể bỏ qua khoá registry; giảm bảo mật; dễ làm phần mềm diệt virus báo nhầm tool.
+- Tắt Windows Update, tắt Core Isolation, sửa lỗi máy in 0x0000011b: đều giảm bảo mật.
+- Internet Explorer: Windows 11 đã bỏ, chỉ còn chế độ IE trong Edge.
+
+Office: dùng Office Deployment Tool. Làm trước **365 và 2024**. 2016, 2019, 2021 đã hết hỗ trợ, thêm sau. 2010 và 2013 cần bộ cài riêng do người dùng cung cấp. Không kèm crack.
+
+## 8. Mở rộng, đề xuất
+
+1. Lưu và nạp **cấu hình mẫu** ("Máy văn phòng", "Máy game"): lợi nhất cho cửa hàng.
+2. Giữ Windows cũ trong `Windows.old` thay cho format.
+3. Tạo USB cài Windows kèm toàn bộ cấu hình, dùng cho máy mới hoặc máy không vào được Windows.
+4. Báo cáo sau khi cài (cấu hình, driver thiếu, phần mềm lỗi) để in hoặc gửi khách.
+5. Kho ISO và phần mềm trong mạng LAN cửa hàng.
+6. Sau này: chuyển MBR sang GPT, nhân bản ổ, cài nhiều máy qua mạng.
+
+## 9. Lộ trình và kiểm thử
+
+| Giai đoạn | Kết quả | Điều kiện qua |
+|---|---|---|
+| 0. Thử rủi ro | Slint chạy trong WinPE; boot WinPE từ ổ cứng có Secure Boot; thử Zalo/Chrome | Trả lời hết các mục 🧪 chính |
+| 1. Lõi cài | Dòng lệnh: ISO → Desktop trên máy ảo | UEFI và BIOS; rút điện ở từng bước vẫn cứu được |
+| 2. Tab 1 | Giao diện, sơ đồ đĩa, VMD, unattend | Cài thành công trên máy thật có VMD |
+| 3. Tab 3 | Phần mềm, Office, tuỳ chỉnh, bloatware | Từng mục có kiểm tra tự động |
+| 4. Tab 2 | Sao lưu, khôi phục | Đối chiếu hash trước và sau |
+| 5. Phát hành | Ký số, tự cập nhật, tiếng Việt/Anh, sáng/tối | Không bị SmartScreen/Defender chặn |
+
+Trên máy lập trình, thử bung image và sửa offline vào một file VHDX, không đụng ổ thật.
+Kiểm thử phá huỷ **chỉ chạy trên máy ảo có snapshot**. VMD không giả lập được, cần một máy thật Intel Gen 11 trở lên không chứa dữ liệu.
+
+Nên mua chứng thư ký số: tool sửa boot, format ổ và gỡ Defender rất dễ bị báo là mã độc.
+
+## 10. Quyết định cần chốt
+
+| # | Câu hỏi | Đề xuất |
+|---|---|---|
+| 1 | Dùng nội bộ hay phát hành/bán? | **Đã chốt:** nội bộ trước, thương mại tính sau |
+| 2 | Tên và thương hiệu? | **Đã chốt:** caiwin |
+| 3 | Thứ tự làm? | Tab 1, Tab 3, Tab 2 (hai bản thiết kế trùng nhau, coi như đã chốt) |
+| 4 | Máy ảo thử nghiệm ở đâu? | **Đã chốt:** QEMU/KVM trên aicenter, `/fast/caiwin` |
+| 5 | Có máy thật có VMD để thử? | Máy thử số 1 không có VMD (mục 12); vẫn cần thêm một máy có VMD |
+| 6 | Giao diện chính: Slint hay Tauri? | **Đã chốt:** Slint |
+
+## 11. Khác biệt so với design_spec.md
+
+| Điểm | design_spec.md | Bản này | Lý do |
+|---|---|---|---|
+| Giao diện chính | Tauri + React | Slint | Tauri dễ làm đẹp hơn, nhưng cần WebView2: Windows đã bị lược bớt có thể thiếu, và không chạy được từ USB WinPE khi máy khách hỏng Windows |
+| Mất điện sau khi format | Chưa xử lý | WinPE thành boot mặc định trước khi format | `bootsequence` chỉ có tác dụng một lần, sau đó máy sẽ không vào được đâu |
+| Vùng tạm | Cố định 8–12 GB | Tính theo thực tế | Riêng ISO mẫu đã 10,5 GB |
+| Nhận diện phân vùng | Khớp cả số đĩa và nhãn | GUID, offset, dung lượng | Số đĩa có thể đổi trong WinPE |
+| Khởi chạy sau cài | SetupComplete + FirstLogon | Chỉ FirstLogonCommands | SetupComplete bị bỏ qua khi dùng key OEM |
+| SHA-256 | Tuỳ chọn | Bắt buộc hash hoặc chữ ký số | File chạy với quyền admin |
+| Khôi phục Zalo | Coi như được | 🧪 phải thử | Dữ liệu mã hoá |
+| Cài trực tiếp không qua WinPE | Có ngay | Để sau | Tránh hai luồng và lệch phiên bản DISM |
+| Giai đoạn thử rủi ro | Không có | Giai đoạn 0 | Biết sớm điều gì không làm được |
+
+## 12. Máy thử số 1 (đọc ngày 30/12/2026)
+
+- `192.168.110.54`, user `admin`, SSH bằng khoá, chỉ nhận kết nối từ `192.168.110.6`.
+- MSI PRO H610M-E DDR4, i3-12100F, RAM 16 GB, NVMe Toshiba 256 GB, LAN Realtek.
+- UEFI, Secure Boot bật, có TPM, không BitLocker, WinRE đang tắt.
+- Windows 10 build 18363, DISM/BitLocker tool 18362: đúng trường hợp Windows cũ hơn image Windows 11.
+- Một đĩa: Recovery 529 MB, EFI 100 MB, MSR, C: 117 GB (trống 96 GB), D: DATA 121 GB (trống 54 GB, **đang có khoảng 67 GB dữ liệu**).
+- Không thấy thiết bị VMD; ổ NVMe chạy driver chuẩn của Microsoft.
+- Dùng để thử: Secure Boot, vùng tạm trên D:, thu nhỏ C:, thiếu WinRE. Không thử được: VMD, Wi-Fi, touchpad.
+
+## 13. Kết quả giai đoạn 0 (30/12/2026)
+
+| Câu hỏi | Kết quả |
+|---|---|
+| Slint vẽ bằng CPU chạy trong WinPE? | **Được**, đủ dấu tiếng Việt, một file exe 8,7 MB, không cần thêm DLL hay phông |
+| Sửa `boot.wim` của ISO có làm hỏng Secure Boot? | **Không.** Máy ảo và máy thật đều vào được khi Secure Boot bật |
+| Khởi động một lần từ ổ cứng qua BCD? | **Được** trên máy thử số 1. Đi và về Windows cũ mất 45 giây, mục mặc định không đổi |
+| Ký tự ổ có đổi trong WinPE? | **Có.** D: của máy thật thành C:. Không bao giờ dùng ký tự ổ để chọn nơi format |
+| Tin nhắn Zalo, tiện ích Chrome sau khi cài lại | Chưa thử |
+| BitLocker chỉ tạm ngưng có đủ? | Chưa thử |
+
+Đã thử với `boot.wim` của Windows 11 23H2. Chưa thử BIOS cũ và máy có VMD.
+
+Ghi chú kỹ thuật:
+- WinPE không tạo cổng COM, kể cả sau `wpeinit` và `drvload msports.inf`. Nhật ký ghi vào vùng tạm, nhận ra bằng file `caiwin-stage.id`.
+- Máy ảo Secure Boot phải tắt S3 (`ICH9-LPC.disable_s3=1`), nếu không sẽ treo màn hình đen.
+- AppArmor chỉ cho swtpm ghi trong `/tmp` và thư mục home.
+- Chạy lại: `tools/vm/build-pe.sh`, `tools/vm/run-vm.py <tên> on|off`; máy thật: `tools/real/boot-once.ps1`, `cleanup.ps1`.

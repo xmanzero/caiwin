@@ -1,0 +1,15 @@
+[package]
+name = "pe-agent"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# Chỉ vẽ bằng CPU: WinPE không có OpenGL/WebView2.
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem",
+  "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Registry",
+] }
+
+[build-dependencies]
+slint-build = "1.19"

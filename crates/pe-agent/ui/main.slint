@@ -1,0 +1,37 @@
+export component MainWindow inherits Window {
+    in property <string> info;
+    in property <int> seconds-left;
+    callback finish();
+
+    title: "CaiWin";
+    preferred-width: 800px;
+    preferred-height: 560px;
+    background: #f3f6fb;
+    default-font-family: "Segoe UI";
+
+    VerticalLayout {
+        padding: 28px;
+        spacing: 16px;
+        Text { text: "CaiWin đang chạy trong WinPE"; font-size: 26px; font-weight: 700; color: #0b5cad; }
+        Text { text: "Kiểm tra dấu: ắ ằ ẳ ẵ ặ ế ề ể ễ ệ ố ồ ổ ỗ ộ ứ ừ ử ữ ự đ Đ"; font-size: 16px; color: #1f2937; }
+        Rectangle {
+            background: white;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: #c9d6e6;
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 16px;
+                Text { text: root.info; font-size: 15px; color: #1f2937; wrap: word-wrap; vertical-alignment: top; }
+            }
+        }
+        HorizontalLayout {
+            Text { text: "Tự khởi động lại sau " + root.seconds-left + " giây"; color: #475569; vertical-alignment: center; horizontal-stretch: 1; }
+            Rectangle {
+                width: 180px; height: 40px; border-radius: 8px; background: touch.has-hover ? #0a4a8c : #0b5cad;
+                Text { text: "Khởi động lại ngay"; color: white; }
+                touch := TouchArea { clicked => { root.finish(); } }
+            }
+        }
+    }
+}

@@ -1,0 +1,69 @@
+//! Hợp đồng giữa ứng dụng chính, pe-agent và post-agent: job.json và state.json trong vùng tạm.
+use crate::disk::PartitionRef;
+use serde::{Deserialize, Serialize};
+
+pub const JOB_VERSION: u32 = 1;
+/// Thư mục ở gốc phân vùng tạm. Có job.json bên trong thì đó là vùng tạm.
+pub const STAGE_DIR: &str = "CaiWin.tmp";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Job {
+    pub version: u32,
+    /// Phân vùng sẽ bị XOÁ SẠCH để cài Windows.
+    pub target: PartitionRef,
+    /// Phân vùng EFI. Không format, chỉ ghi file khởi động.
+    pub efi: PartitionRef,
+    pub image: Image,
+    /// Tên file unattend trong vùng tạm.
+    pub unattend: Option<String>,
+    /// GUID mục khởi động WinPE trong BCD, để đặt làm mặc định trước khi format.
+    pub pe_boot_entry: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Image { pub file: String, pub index: u32, pub sha256: String }
+
+/// Tên file trong vùng tạm không được trỏ ra ngoài.
+fn plain_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['\\', '/', ':'])
+}
+
+impl Job {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        #[derive(Deserialize)] struct Head { version: u32 }
+        let head: Head = serde_json::from_str(text).map_err(|e| format!("job.json hỏng: {e}"))?;
+        if head.version != JOB_VERSION { return Err(format!("job.json phiên bản {} không hỗ trợ", head.version)); }
+        let job: Job = serde_json::from_str(text).map_err(|e| format!("job.json hỏng: {e}"))?;
+        if job.target == job.efi { return Err("phân vùng cài trùng phân vùng EFI".into()); }
+        if job.image.index == 0 || job.image.sha256.len() != 64 { return Err("thông tin image không hợp lệ".into()); }
+        if !plain_name(&job.image.file) || !job.unattend.as_deref().is_none_or(plain_name) { return Err("tên file trong job.json không hợp lệ".into()); }
+        Ok(job)
+    }
+}
+
+/// Tiến độ bền vững. `Installing` nghĩa là đã qua điểm không thể quay lại.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase { #[default] Pending, Installing, Installed }
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct State { pub phase: Phase, pub attempts: u32 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn json(version: u32, efi_part: &str, file: &str) -> String {
+        format!(r#"{{"version":{version},
+          "target":{{"style":"gpt","disk_guid":"D","partition_guid":"W","offset":1,"size":2}},
+          "efi":{{"style":"gpt","disk_guid":"D","partition_guid":"{efi_part}","offset":1,"size":2}},
+          "image":{{"file":"{file}","index":6,"sha256":"{}"}},"unattend":null,"pe_boot_entry":null}}"#, "a".repeat(64))
+    }
+    #[test] fn doc_job_hop_le() { assert_eq!(Job::parse(&json(1, "E", "install.wim")).unwrap().image.index, 6); }
+    #[test] fn tu_choi_phien_ban_la() { assert!(Job::parse(&json(2, "E", "install.wim")).unwrap_err().contains("phiên bản 2")); }
+    #[test] fn tu_choi_target_trung_efi() { assert!(Job::parse(&json(1, "W", "install.wim")).is_err()); }
+    #[test] fn tu_choi_duong_dan_ra_ngoai() {
+        for f in ["..\\\\x.wim", "C:x.wim", "a/b.wim", ".."] { assert!(Job::parse(&json(1, "E", f)).is_err(), "{f}"); }
+    }
+}
