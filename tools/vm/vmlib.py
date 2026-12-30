@@ -1,5 +1,5 @@
 """Tiện ích máy ảo thử: QEMU + Secure Boot + TPM, đọc file trong đĩa ảo không cần root."""
-import json, os, shutil, signal, socket, subprocess, tempfile, time
+import fcntl, json, os, shutil, signal, socket, subprocess, tempfile, time
 
 ROOT = "/fast/caiwin"
 OV = "/usr/share/OVMF/"
@@ -12,6 +12,9 @@ class VM:
     def __init__(self, name, secure=True, base=None):
         """base: thư mục có win.qcow2 + vars.fd của một Windows đã cài sẵn."""
         self.d = f"{ROOT}/vm/{name}"; self.name = name; self.t0 = time.time()
+        # Không cho hai lượt cùng tên chạy một lúc: chúng sẽ đè đĩa và nhật ký của nhau.
+        os.makedirs(f"{ROOT}/vm", exist_ok=True); self.lock = open(f"{ROOT}/vm/{name}.lock", "w")
+        fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         shutil.rmtree(self.d, ignore_errors=True); os.makedirs(self.d)
         self.code = "OVMF_CODE_4M.ms.fd" if secure else "OVMF_CODE_4M.fd"
         shutil.copy(f"{base}/vars.fd" if base else OV + self.code.replace("CODE", "VARS"), self.d + "/vars.fd")
