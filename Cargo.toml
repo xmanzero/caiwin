@@ -18,3 +18,7 @@ opt-level = "s"
 lto = "thin"
 codegen-units = 4
 strip = true
+
+# Kiểm tra hash file cài nhiều GB: cần tốc độ hơn dung lượng
+[profile.release.package.sha2]
+opt-level = 3

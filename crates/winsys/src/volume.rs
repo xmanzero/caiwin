@@ -1,0 +1,61 @@
+//! Nối phân vùng với volume của Windows và gắn ký tự ổ tạm.
+use crate::{disk::{open_device, query}, wide};
+use caiwin_core::disk::Partition;
+use std::{io, path::Path};
+use windows_sys::Win32::{Foundation::{INVALID_HANDLE_VALUE, MAX_PATH}, Storage::FileSystem::*, System::Ioctl::VOLUME_DISK_EXTENTS};
+
+/// CTL_CODE('V', 0, METHOD_BUFFERED, FILE_ANY_ACCESS); windows-sys không khai báo sẵn.
+const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x0056_0000;
+
+fn text(buf: &[u16]) -> String { String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())]) }
+
+/// Danh sách volume dạng `\\?\Volume{...}\`.
+pub fn all() -> Vec<String> {
+    let mut buf = [0u16; MAX_PATH as usize];
+    let mut out = Vec::new();
+    unsafe {
+        let h = FindFirstVolumeW(buf.as_mut_ptr(), MAX_PATH);
+        if h == INVALID_HANDLE_VALUE { return out; }
+        loop {
+            out.push(text(&buf));
+            if FindNextVolumeW(h, buf.as_mut_ptr(), MAX_PATH) == 0 { break; }
+        }
+        FindVolumeClose(h);
+    }
+    out
+}
+
+/// Volume nằm trọn trên đúng phân vùng này (một extent, cùng đĩa, offset và dung lượng).
+pub fn is_on(volume: &str, p: &Partition) -> bool {
+    let read = || -> io::Result<bool> {
+        let dev = open_device(volume.trim_end_matches('\\'))?;
+        let buf = query(&dev, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, 1024)?;
+        let ext = unsafe { &*buf.as_ptr().cast::<VOLUME_DISK_EXTENTS>() };
+        let e = &ext.Extents[0];
+        Ok(ext.NumberOfDiskExtents == 1 && e.DiskNumber == p.disk_number
+            && e.StartingOffset as u64 == p.reference.offset && e.ExtentLength as u64 == p.reference.size)
+    };
+    read().unwrap_or(false)
+}
+
+pub fn find(p: &Partition) -> Option<String> { all().into_iter().find(|v| is_on(v, p)) }
+
+/// Ký tự ổ hiện có của volume, dạng `C:\`.
+pub fn letter(volume: &str) -> Option<String> {
+    let (mut buf, mut len) = (vec![0u16; 1024], 0);
+    let ok = unsafe { GetVolumePathNamesForVolumeNameW(wide(volume).as_ptr(), buf.as_mut_ptr(), 1024, &mut len) };
+    if ok == 0 { return None; }
+    buf.split(|&c| c == 0).map(String::from_utf16_lossy).find(|s| s.len() == 3 && s.ends_with(":\\"))
+}
+
+/// Trả về ký tự ổ của volume, gắn một ký tự trống nếu chưa có.
+pub fn ensure_letter(volume: &str) -> io::Result<String> {
+    if let Some(l) = letter(volume) { return Ok(l); }
+    let used = unsafe { GetLogicalDrives() };
+    let c = (b'G'..=b'W').rev().find(|c| used & (1 << (c - b'A')) == 0).ok_or_else(|| io::Error::other("hết ký tự ổ trống"))?;
+    let root = format!("{}:\\", c as char);
+    if unsafe { SetVolumeMountPointW(wide(&root).as_ptr(), wide(volume).as_ptr()) } == 0 { return Err(io::Error::last_os_error()); }
+    Ok(root)
+}
+
+pub fn exists(volume: &str, relative: &str) -> bool { Path::new(&format!("{volume}{relative}")).exists() }

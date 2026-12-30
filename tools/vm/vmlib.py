@@ -1,0 +1,100 @@
+"""Tiện ích máy ảo thử: QEMU + Secure Boot + TPM, đọc file trong đĩa ảo không cần root."""
+import json, os, shutil, signal, socket, subprocess, tempfile, time
+
+ROOT = "/fast/caiwin"
+OV = "/usr/share/OVMF/"
+STAGE_OFF, STAGE_SIZE, DECOY_OFF, DECOY_SIZE = map(int, open(f"{ROOT}/disk/layout.txt").read().split())
+
+
+class VM:
+    def __init__(self, name, secure=True):
+        self.d = f"{ROOT}/vm/{name}"; self.name = name; self.t0 = time.time()
+        shutil.rmtree(self.d, ignore_errors=True); os.makedirs(self.d)
+        self.code = "OVMF_CODE_4M.ms.fd" if secure else "OVMF_CODE_4M.fd"
+        shutil.copy(OV + self.code.replace("CODE", "VARS"), self.d + "/vars.fd")
+        self.disk = self.d + "/disk.qcow2"
+        for base, out in ((f"{ROOT}/disk/base.raw", self.disk), (f"{ROOT}/pe/boot.img", self.d + "/boot.qcow2")):
+            subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", base, "-F", "raw", out], check=True)
+        self.tpmdir = tempfile.mkdtemp(prefix="caiwin-tpm-")  # AppArmor chỉ cho swtpm ghi ở /tmp
+        self.p = None
+
+    def say(self, *a): print(f"[{self.name} {time.time()-self.t0:4.0f}s]", *a, flush=True)
+
+    def start(self, pe):
+        """OVMF Secure Boot thỉnh thoảng treo khi chưa chạy gì của khách: bật lại tối đa 4 lần."""
+        before = self.log().count("] start") if pe else 0
+        for _ in range(4):
+            self._launch(pe); end = time.time() + (60 if pe else 25)
+            while time.time() < end:
+                time.sleep(3)
+                if (self.log().count("] start") > before) if pe else self.has_display(): return
+            self.say("firmware ảo treo, bật lại"); self.power_cut()
+        raise RuntimeError("OVMF treo 4 lần liên tiếp")
+
+    def has_display(self):
+        self.shot("khoi-dong")
+        try:
+            from PIL import Image
+            return Image.open(f"{self.d}/khoi-dong.png").size != (640, 480)
+        except OSError: return False
+
+    def _launch(self, pe):
+        """pe=True: khởi động từ WinPE và thoát khi máy khởi động lại. pe=False: từ đĩa đích."""
+        self.tpm = subprocess.Popen(["swtpm", "socket", "--tpm2", "--tpmstate", f"dir={self.tpmdir}", "--ctrl", f"type=unixio,path={self.tpmdir}/sock"], stderr=subprocess.DEVNULL)
+        while not os.path.exists(self.tpmdir + "/sock"): time.sleep(0.1)
+        a = ["qemu-system-x86_64", "-machine", "q35,smm=on,accel=kvm", "-cpu", "host", "-smp", "6", "-m", "4096",
+             "-global", "ICH9-LPC.disable_s3=1",
+             "-global", "driver=cfi.pflash01,property=secure,value=on",
+             "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={OV}{self.code}", "-drive", f"if=pflash,format=raw,unit=1,file={self.d}/vars.fd",
+             "-drive", f"file={self.disk},if=none,id=t,discard=unmap", "-device", f"nvme,drive=t,serial=DISK,bootindex=1",
+             "-chardev", f"socket,id=tpm,path={self.tpmdir}/sock", "-tpmdev", "emulator,id=tpm0,chardev=tpm", "-device", "tpm-crb,tpmdev=tpm0",
+             "-display", "none", "-vga", "std", "-nic", "none", "-qmp", f"unix:{self.d}/qmp.sock,server=on,wait=off"]
+        if pe: a += ["-no-reboot", "-drive", f"file={self.d}/boot.qcow2,if=none,id=b", "-device", "nvme,drive=b,serial=BOOT,bootindex=0"]
+        self.p = subprocess.Popen(a)
+
+    def running(self): return self.p is not None and self.p.poll() is None
+
+    def power_cut(self):
+        """Giết QEMU ngay: tương đương rút điện (bộ nhớ đệm trong máy ảo mất hết)."""
+        if self.p: self.p.send_signal(signal.SIGKILL); self.p.wait()
+        self.tpm.terminate(); self.tpm.wait()
+        for f in (self.tpmdir + "/sock", self.d + "/qmp.sock"):
+            if os.path.exists(f): os.unlink(f)
+
+    def shot(self, label):
+        try:
+            from PIL import Image
+            s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(self.d + "/qmp.sock"); f = s.makefile("rw"); f.readline()
+            for c in ({"execute": "qmp_capabilities"}, {"execute": "screendump", "arguments": {"filename": f"{self.d}/s.ppm"}}):
+                f.write(json.dumps(c) + "\n"); f.flush()
+                while "return" not in (r := json.loads(f.readline())) and "error" not in r: pass
+            s.close(); Image.open(f"{self.d}/s.ppm").save(f"{self.d}/{label}.png")
+        except (OSError, ValueError): pass
+
+    def wait(self, limit, until=None, shots=None):
+        """Chờ máy ảo tắt, hoặc nhật ký có chuỗi until. Trả về False nếu quá giờ."""
+        end = time.time() + limit
+        while time.time() < end:
+            if not self.running(): return until is None
+            if until and until in self.log(): return True
+            if shots: self.shot(shots)
+            time.sleep(3)
+        self.shot("qua-gio"); return False
+
+    def on_part(self, offset, size, mode, *cmd):
+        """Chạy lệnh trên một vùng của đĩa ảo ('@' = file vùng đó). Đọc được cả khi máy ảo đang chạy."""
+        r = subprocess.run(["sudo", "-S", "-p", "", "bash", f"{ROOT}/with-part.sh", self.disk, str(offset), str(size), mode, *cmd],
+                           input=os.environ["SUDO_PASS"] + "\n", capture_output=True, text=True, errors="replace")
+        if r.returncode == 9: raise RuntimeError(r.stderr)
+        return r.stdout
+
+    def read(self, path, offset=STAGE_OFF, size=STAGE_SIZE):
+        return self.on_part(offset, size, "ro", "ntfscat", "-f", "@", path)
+
+    def log(self): return self.read("CaiWin.tmp/caiwin.log")
+    def decoy_ok(self): return self.read("CaiWin.tmp/moi.txt", DECOY_OFF, DECOY_SIZE) == open(f"{ROOT}/disk/moi.txt").read()
+
+    def close(self):
+        if self.running(): self.power_cut()
+        shutil.rmtree(self.tpmdir, ignore_errors=True)
+

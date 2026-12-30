@@ -200,6 +200,6 @@ Nên mua chứng thư ký số: tool sửa boot, format ổ và gỡ Defender r�
 
 Ghi chú kỹ thuật:
 - WinPE không tạo cổng COM, kể cả sau `wpeinit` và `drvload msports.inf`. Nhật ký ghi vào vùng tạm, nhận ra bằng file `caiwin-stage.id`.
-- Máy ảo Secure Boot phải tắt S3 (`ICH9-LPC.disable_s3=1`), nếu không sẽ treo màn hình đen.
+- Máy ảo Secure Boot (OVMF) thỉnh thoảng treo màn hình đen trước khi chạy WinPE. Tắt S3 không chữa được; `vmlib.py` tự nhận ra và bật lại.
 - AppArmor chỉ cho swtpm ghi trong `/tmp` và thư mục home.
-- Chạy lại: `tools/vm/build-pe.sh`, `tools/vm/run-vm.py <tên> on|off`; máy thật: `tools/real/boot-once.ps1`, `cleanup.ps1`.
+- Chạy lại: `tools/vm/build-pe.sh`, `tools/vm/make-disk.sh`, `tools/vm/test-install.py binh-thuong|rut-dien|sai-dich`; máy thật: `tools/real/boot-once.ps1`, `cleanup.ps1`.

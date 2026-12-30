@@ -1,57 +1,49 @@
-//! Bản thử giai đoạn 0: chứng minh Slint chạy trong WinPE. Chỉ đọc, không ghi lên đĩa.
+//! Chạy trong WinPE: đọc job.json ở vùng tạm và cài Windows.
 #![windows_subsystem = "windows"]
 
-mod probe;
+mod install;
+mod stage;
 
-use std::{cell::Cell, fs::{File, OpenOptions}, io::Write, path::Path, rc::Rc, sync::LazyLock, time::Duration};
+use stage::Stage;
+use std::{process::ExitCode, sync::{Arc, OnceLock}, time::Duration};
 
 slint::include_modules!();
 
-/// Vùng tạm được nhận ra bằng file đánh dấu, không bằng ký tự ổ (WinPE có thể đổi ký tự).
-const STAGE_MARKER: &str = "caiwin-stage.id";
+static STAGE: OnceLock<Arc<Stage>> = OnceLock::new();
+fn log(line: &str) { if let Some(s) = STAGE.get() { s.log(line); } }
 
-fn find_stage() -> Option<String> {
-    ('C'..='Z').map(|c| format!("{c}:\\")).find(|root| Path::new(root).join(STAGE_MARKER).is_file())
-}
-
-/// Ghi nhật ký vào vùng tạm và đẩy xuống đĩa ngay, để mất điện vẫn còn.
-fn log(line: &str) {
-    static FILE: LazyLock<Option<File>> = LazyLock::new(|| {
-        OpenOptions::new().create(true).append(true).open(find_stage()? + "caiwin.log").ok()
-    });
-    if let Some(mut file) = FILE.as_ref() {
-        let _ = file.write_all(format!("[caiwin] {line}\r\n").as_bytes()).and_then(|_| file.sync_all());
-    }
-}
-
-fn main() {
+fn main() -> ExitCode {
     std::panic::set_hook(Box::new(|p| log(&format!("PANIC {p}"))));
-    log("start");
-    let info = format!("{}\nstage={}", probe::report(), find_stage().unwrap_or("none".into()));
-    info.lines().for_each(log);
+    let ui = match MainWindow::new() { Ok(ui) => ui, Err(_) => return ExitCode::FAILURE };
+    ui.on_restart(|| { let _ = slint::quit_event_loop(); });
 
-    if let Err(e) = run(&info) {
-        log(&format!("UI-ERROR {e}"));
-        std::process::exit(1);
-    }
-    log("end");
-}
-
-fn run(info: &str) -> Result<(), slint::PlatformError> {
-    let seconds = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(60);
-    let ui = MainWindow::new()?;
-    ui.set_info(info.into());
-    ui.set_seconds_left(seconds);
-    ui.on_finish(|| { let _ = slint::quit_event_loop(); });
-
-    let left = Rc::new(Cell::new(seconds));
     let weak = ui.as_weak();
-    let timer = slint::Timer::default();
-    timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
-        left.set(left.get() - 1);
-        if left.get() == seconds - 3 { log("ui-running"); }
-        if let Some(ui) = weak.upgrade() { ui.set_seconds_left(left.get()); }
-        if left.get() <= 0 { let _ = slint::quit_event_loop(); }
+    std::thread::spawn(move || {
+        let show = { let weak = weak.clone(); move |step: &str, ratio: f32| {
+            let step = step.to_owned();
+            let _ = weak.upgrade_in_event_loop(move |ui| { ui.set_step(step.into()); ui.set_ratio(ratio); });
+        }};
+        let result = Stage::open().map_err(|message| install::Failure { message, committed: false }).and_then(|s| {
+            let s = STAGE.get_or_init(|| Arc::new(s));
+            s.log(&format!("start winpe={} secureboot={:?}", caiwin_winsys::machine::is_winpe(), caiwin_winsys::machine::secure_boot()));
+            install::run(s, &show)
+        });
+        match result {
+            Ok(()) => show("Xong. Đang khởi động vào Windows mới", 1.0),
+            Err(f) => {
+                log(&format!("LOI da-xoa={} {}", f.committed, f.message));
+                let note = if f.committed { "Windows cũ đã bị xoá. Chụp màn hình này rồi bấm khởi động lại để thử cài lại." }
+                    else { "Chưa xoá gì. Máy sẽ quay về Windows cũ sau 30 giây." };
+                let _ = weak.upgrade_in_event_loop(move |ui| { ui.set_error(f.message.into()); ui.set_note(note.into()); });
+                // Đã xoá Windows cũ thì đứng yên chờ người, không tự khởi động lại thành vòng lặp.
+                if f.committed { return; }
+                std::thread::sleep(Duration::from_secs(27));
+            }
+        }
+        std::thread::sleep(Duration::from_secs(3));
+        let _ = slint::invoke_from_event_loop(|| { let _ = slint::quit_event_loop(); });
     });
-    ui.run()
+    let ok = ui.run().is_ok();
+    log("exit");
+    if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
