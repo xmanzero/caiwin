@@ -38,6 +38,17 @@ pub fn is_on(volume: &str, p: &Partition) -> bool {
     read().unwrap_or(false)
 }
 
+/// Volume của ổ CD (kể cả ISO đang gắn) có số thiết bị này.
+pub fn cdrom(number: u32) -> Option<String> {
+    const IOCTL_STORAGE_GET_DEVICE_NUMBER: u32 = 0x002D_1080;
+    const FILE_DEVICE_CD_ROM: u32 = 2;
+    all().into_iter().find(|v| {
+        // Kết quả: DeviceType u32, DeviceNumber u32, PartitionNumber u32.
+        let got = open_device(v.trim_end_matches('\\')).and_then(|d| query(&d, IOCTL_STORAGE_GET_DEVICE_NUMBER, 16));
+        got.is_ok_and(|b| b[0] as u32 == FILE_DEVICE_CD_ROM && (b[0] >> 32) as u32 == number)
+    })
+}
+
 pub fn find(p: &Partition) -> Option<String> { all().into_iter().find(|v| is_on(v, p)) }
 
 /// Volume đang gắn với một ký tự ổ, ví dụ `C`.

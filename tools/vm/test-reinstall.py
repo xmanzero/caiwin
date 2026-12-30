@@ -7,19 +7,18 @@ from vmlib import ROOT, STAGE_OFF, STAGE_SIZE, VM
 CUT = {"truoc-xoa": "] start", "sau-format": "format-ok", "sau-boot": "boot-ok"}
 case = sys.argv[1]
 vm = VM(case, base=f"{ROOT}/base"); checks = {}
-OLD = vm.log().count("desktop user=")
+NEW = "] prepare ma="  # nhật ký của lần cài đầu nằm trước dòng này
 try:
-    for src, dst in ((f"{ROOT}/pe/boot-new.wim", "pe.wim"), (f"{ROOT}/pe/iso-files/boot/boot.sdi", "pe.sdi"),
-                     (f"{ROOT}/caiwin-cli.exe", "caiwin-cli.exe"), (f"{ROOT}/test.cmd", "test.cmd")):
+    for src, dst in ((f"{ROOT}/pe/iso-files/sources/boot.wim", "pe.wim"), (f"{ROOT}/pe/iso-files/boot/boot.sdi", "pe.sdi"),
+                     *((f"{ROOT}/dist/{f}", f) for f in ("caiwin-cli.exe", "pe-agent.exe", "libwim-15.dll")), (f"{ROOT}/test.cmd", "test.cmd")):
         vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", src, "CaiWin.tmp/" + dst)
-    vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", "/dev/null", "CaiWin.tmp/caiwin.log")
     vm.start(pe=False)
     checks["chuan bi xong"] = vm.wait(300, until="prepare ma=0")
-    checks["WinPE tu o cung"] = checks["chuan bi xong"] and vm.wait(200, until=CUT[case], step=0.3)
+    checks["WinPE tu o cung"] = checks["chuan bi xong"] and vm.wait(400, until=CUT[case], step=0.3, after=NEW)
     vm.say("RUT DIEN"); vm.power_cut()
-    at_cut = vm.log(); vm.start(pe=False)
+    at_cut = vm.log().split(NEW)[-1]; vm.start(pe=False)
     checks["tu tat sau khi bat lai"] = vm.wait(1100, shots="sau-cat"); vm.power_cut()
-    log = vm.log()
+    log = vm.log().split(NEW)[-1]
     if case == "truoc-xoa":
         checks["cat truoc khi xoa"] = "commit" not in at_cut
         checks["ve Windows cu, khong xoa gi"] = "windows-chay-lai" in log and "commit" not in log

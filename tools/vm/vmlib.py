@@ -74,12 +74,14 @@ class VM:
             s.close(); Image.open(f"{self.d}/s.ppm").save(f"{self.d}/{label}.png")
         except (OSError, ValueError): pass
 
-    def wait(self, limit, until=None, shots=None, step=3):
+    def wait(self, limit, until=None, shots=None, step=3, after=""):
         """Chờ máy ảo tắt, hoặc nhật ký có chuỗi until. Trả về False nếu quá giờ."""
         end = time.time() + limit
         while time.time() < end:
             if not self.running(): return until is None
-            if until and until in self.log(): return True
+            if until:
+                log = self.log()
+                if after in log and until in (log.split(after)[-1] if after else log): return True
             if shots: self.shot(shots)
             time.sleep(step)
         self.shot("qua-gio"); return False

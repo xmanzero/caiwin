@@ -452,6 +452,7 @@ name = "caiwin-cli"
 version = "0.1.0"
 dependencies = [
  "caiwin-core",
+ "caiwin-image",
  "caiwin-winsys",
  "serde_json",
  "sha2",
@@ -463,6 +464,14 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "caiwin-image"
+version = "0.1.0"
+dependencies = [
+ "caiwin-winsys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

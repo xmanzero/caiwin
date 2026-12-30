@@ -1,5 +1,7 @@
 //! Chuẩn bị cài lại, chạy trong Windows cũ. Không format gì: chỉ ghi vùng tạm và hẹn khởi động.
-//! Dùng: caiwin-cli plan|prepare --target C --stage D --image F --index N --pe F --sdi F [--unattend F]
+//! Dùng: caiwin-cli plan|prepare --target C --stage D --iso F --index N [--unattend F]
+//!       (thay --iso bằng --image F --pe boot.wim --sdi boot.sdi nếu đã tách sẵn)
+//!       caiwin-cli info --iso F | --image F
 //!       caiwin-cli cancel --stage D
 mod prepare;
 
@@ -14,10 +16,11 @@ fn run() -> Result<(), String> {
         opt.insert(key, args.next().ok_or(format!("{k} thiếu giá trị"))?);
     }
     match action.as_str() {
+        "info" => prepare::info(&opt),
         "plan" => prepare::Plan::new(&opt).map(|p| println!("{p}")),
         "prepare" => { let p = prepare::Plan::new(&opt)?; println!("{p}"); p.execute() }
         "cancel" => prepare::cancel(&opt),
-        _ => Err("lệnh phải là plan, prepare hoặc cancel".into()),
+        _ => Err("lệnh phải là info, plan, prepare hoặc cancel".into()),
     }
 }
 

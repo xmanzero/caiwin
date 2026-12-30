@@ -1,7 +1,11 @@
 use caiwin_core::{disk::Partition, job::{Image, JOB_VERSION, Job, STAGE_DIR}};
+use caiwin_image::{iso::Iso, wim::Wim};
 use caiwin_winsys::{disk, volume};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fmt, fs::{self, File}, io::{Read, Write}, path::{Path, PathBuf}, process::Command, time::SystemTime};
+
+/// wpeinit nhận thiết bị trước, rồi mới tới chương trình của ta.
+const WINPESHL: &str = "[LaunchApps]\r\n%SYSTEMROOT%\\System32\\wpeinit.exe\r\n%SYSTEMDRIVE%\\caiwin\\pe-agent.exe\r\n";
 
 type Opt = HashMap<String, String>;
 type Step<T = ()> = Result<T, String>;
@@ -9,7 +13,7 @@ type Step<T = ()> = Result<T, String>;
 pub struct Plan {
     target_letter: char, stage_letter: char,
     target: Partition, efi: Partition,
-    image: PathBuf, index: u32, pe: PathBuf, sdi: PathBuf, unattend: Option<PathBuf>,
+    source: Source, index: u32, edition: String, agent: PathBuf, unattend: Option<PathBuf>,
     need: u64, free: u64,
 }
 
@@ -26,6 +30,37 @@ fn file(opt: &Opt, key: &str) -> Step<PathBuf> {
     if p.is_file() { Ok(p) } else { Err(format!("không thấy file {}", p.display())) }
 }
 
+/// Nguồn cài: ISO đang gắn, hoặc các file đã tách sẵn.
+struct Source { image: PathBuf, pe: PathBuf, sdi: PathBuf, _iso: Option<Iso> }
+
+impl Source {
+    fn new(opt: &Opt) -> Step<Self> {
+        if !opt.contains_key("iso") { return Ok(Self { image: file(opt, "image")?, pe: file(opt, "pe")?, sdi: file(opt, "sdi")?, _iso: None }); }
+        let iso = Iso::open(&file(opt, "iso")?).map_err(|e| format!("gắn ISO: {e}"))?;
+        let root = PathBuf::from(&iso.root);
+        let image = ["install.wim", "install.esd"].map(|f| root.join("sources").join(f)).into_iter().find(|p| p.is_file())
+            .ok_or("ISO không có install.wim hoặc install.esd")?;
+        let (pe, sdi) = (root.join("sources\\boot.wim"), root.join("boot\\boot.sdi"));
+        if !pe.is_file() || !sdi.is_file() { return Err("ISO thiếu boot.wim hoặc boot.sdi".into()); }
+        Ok(Self { image, pe, sdi, _iso: Some(iso) })
+    }
+}
+
+pub fn info(opt: &Opt) -> Step {
+    let iso;
+    let image = if opt.contains_key("iso") { iso = Source::new(opt)?; iso.image.clone() } else { file(opt, "image")? };
+    for i in Wim::open(&image)?.images()? {
+        println!("{:>2}  {}  build {}  {}  {:.1} GB", i.index, i.name, i.build, if i.arch == "9" { "x64" } else { "không phải x64" }, i.bytes as f64 / (1u64 << 30) as f64);
+    }
+    Ok(())
+}
+
+/// File đi kèm, nằm cạnh chương trình.
+fn bundled(name: &str) -> Step<PathBuf> {
+    let p = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name(name);
+    if p.is_file() { Ok(p) } else { Err(format!("thiếu {name} cạnh chương trình")) }
+}
+
 fn partition_of(all: &[Partition], letter: char) -> Step<Partition> {
     let v = volume::from_letter(letter).map_err(|e| format!("ổ {letter}: {e}"))?;
     all.iter().find(|p| volume::is_on(&v, p)).cloned().ok_or(format!("ổ {letter}: không nằm trọn trên một phân vùng thường"))
@@ -40,16 +75,21 @@ impl Plan {
         partition_of(&all, stage_letter)?;
         let efis: Vec<_> = all.iter().filter(|p| p.is_efi && p.disk_number == target.disk_number).collect();
         let [efi] = efis[..] else { return Err(format!("đĩa cài cần đúng 1 phân vùng EFI, tìm thấy {}", efis.len())); };
-        let (image, pe, sdi) = (file(opt, "image")?, file(opt, "pe")?, file(opt, "sdi")?);
+        let (source, agent) = (Source::new(opt)?, bundled("pe-agent.exe")?);
         let index = opt.get("index").and_then(|v| v.parse().ok()).filter(|&n| n > 0).ok_or("--index phải là số từ 1")?;
+        let images = Wim::open(&source.image)?.images()?;
+        let chosen = images.into_iter().find(|i| i.index == index).ok_or(format!("bộ cài không có bản số {index}"))?;
+        if chosen.arch != "9" { return Err("chỉ hỗ trợ Windows x64".into()); }
+        if chosen.bytes + (10 << 30) > target.reference.size { return Err(format!("phân vùng cài quá nhỏ cho {}", chosen.name)); }
+        let edition = format!("{} build {}", chosen.name, chosen.build);
         let unattend = opt.contains_key("unattend").then(|| file(opt, "unattend")).transpose()?;
         let stage = stage_dir(stage_letter);
         // Chỉ tính file chưa nằm sẵn trong vùng tạm, cộng 10% dự phòng.
         let size = |p: &PathBuf| if same_file(p, &stage.join(p.file_name().unwrap_or_default())) { 0 } else { fs::metadata(p).map_or(0, |m| m.len()) };
-        let need = [&image, &pe, &sdi].into_iter().map(size).sum::<u64>() / 10 * 11 + (64 << 20);
+        let need = [&source.image, &source.pe, &source.sdi].into_iter().map(size).sum::<u64>() / 10 * 11 + (64 << 20);
         let free = volume::free_bytes(&format!("{stage_letter}:\\")).map_err(|e| e.to_string())?;
         if free < need { return Err(format!("ổ {stage_letter}: cần {} MB, chỉ trống {} MB", need >> 20, free >> 20)); }
-        Ok(Self { target_letter, stage_letter, target, efi: efi.clone(), image, index, pe, sdi, unattend, need, free })
+        Ok(Self { target_letter, stage_letter, target, efi: efi.clone(), source, index, edition, agent, unattend, need, free })
     }
 
     /// Mọi bước đều có thể huỷ; hẹn khởi động là bước cuối cùng.
@@ -62,9 +102,13 @@ impl Plan {
         let backup = dir.join("bcd-goc.bak");
         if !backup.exists() { bcd(&["/export", &backup.to_string_lossy()])?; }
 
-        let sha256 = copy(&self.image, &dir.join("install.wim"))?;
-        copy(&self.pe, &dir.join("boot.wim"))?;
-        copy(&self.sdi, &dir.join("boot.sdi"))?;
+        let sha256 = copy(&self.source.image, &dir.join("install.wim"))?;
+        let boot = dir.join("boot.wim");
+        copy(&self.source.pe, &boot)?;
+        let shell = dir.join("winpeshl.ini");
+        write(&shell, WINPESHL.as_bytes())?;
+        Wim::patch_boot(&boot, &[(&self.agent, "\\caiwin\\pe-agent.exe"), (&shell, "\\Windows\\System32\\winpeshl.ini")])?;
+        copy(&self.source.sdi, &dir.join("boot.sdi"))?;
         if let Some(u) = &self.unattend { copy(u, &dir.join("unattend.xml"))?; }
 
         let entry = add_boot(&dir, self.stage_letter)?;
@@ -88,7 +132,7 @@ impl fmt::Display for Plan {
         let gb = |b: u64| b as f64 / (1u64 << 30) as f64;
         writeln!(f, "SẼ XOÁ SẠCH ổ {}: ({:.1} GB, đĩa {})", self.target_letter, gb(self.target.reference.size), self.target.disk_number)?;
         writeln!(f, "EFI: {} MB, đĩa {}", self.efi.reference.size >> 20, self.efi.disk_number)?;
-        writeln!(f, "File cài: {} (bản số {})", self.image.display(), self.index)?;
+        writeln!(f, "File cài: {} (bản số {}: {})", self.source.image.display(), self.index, self.edition)?;
         write!(f, "Vùng tạm: {} (cần {:.1} GB, trống {:.1} GB)", stage_dir(self.stage_letter).display(), gb(self.need), gb(self.free))
     }
 }

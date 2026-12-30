@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 caiwin-core.workspace = true
+caiwin-image.workspace = true
 caiwin-winsys.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

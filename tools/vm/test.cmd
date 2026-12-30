@@ -4,11 +4,12 @@ cd /d %1\CaiWin.tmp
 if exist test.done goto sau
 echo x> test.done
 caiwin-cli.exe prepare --target C --stage %1 --image install.wim --index 1 --pe pe.wim --sdi pe.sdi --unattend unattend.xml > prepare.log 2>&1
-echo [caiwin] prepare ma=%errorlevel%>> caiwin.log
+rem Dat chuyen huong o dau dong: "ma=0>>" se bi hieu la luong so 0
+>>caiwin.log echo [caiwin] prepare ma=%errorlevel%
 bcdedit /enum all > bcd-truoc.txt
 shutdown /r /t 3
 exit /b
 :sau
 bcdedit /enum all > bcd-sau.txt
-echo [caiwin] windows-chay-lai>> caiwin.log
+>>caiwin.log echo [caiwin] windows-chay-lai
 shutdown /s /t 3
