@@ -3,6 +3,9 @@ name = "caiwin-cli"
 version.workspace = true
 edition.workspace = true
 
+[lib]
+name = "caiwin_setup"
+
 [dependencies]
 caiwin-core.workspace = true
 caiwin-image.workspace = true

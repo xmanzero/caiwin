@@ -1,6 +1,6 @@
 //! Sao lưu driver của Windows đang chạy vào vùng tạm và chọn driver ổ cứng cho WinPE.
 use caiwin_core::inf::{self, Class};
-use std::{collections::HashSet, fs, path::{Path, PathBuf}, process::Command};
+use std::{collections::HashSet, fs, path::{Path, PathBuf}};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Keep { All, Storage, None }
@@ -73,7 +73,7 @@ pub fn clean(dir: &Path) -> Step {
 pub fn backup(dir: &Path, keep: Keep) -> Step<usize> {
     clean(dir)?;
     fs::create_dir_all(dir).map_err(|e| format!("tạo {}: {e}", dir.display()))?;
-    let out = Command::new("pnputil.exe").args(["/export-driver", "*"]).arg(dir).output().map_err(|e| format!("pnputil: {e}"))?;
+    let out = crate::hidden("pnputil.exe").args(["/export-driver", "*"]).arg(dir).output().map_err(|e| format!("pnputil: {e}"))?;
     let found = infs(dir)?;
     // Máy không có driver hãng thứ ba thì pnputil cũng báo lỗi; hai trường hợp không phân biệt được nên dừng để hỏi.
     if !out.status.success() || found.is_empty() {

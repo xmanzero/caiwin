@@ -82,7 +82,7 @@ Ba chương trình nói chuyện qua một file `job.json` có số phiên bản
 ## 5. Tab 1: Cài Windows
 
 - Thông tin máy: CPU, RAM, VMD, BitLocker, key OEM (bảng ACPI MSDM).
-- Chọn ISO/WIM/ESD, liệt kê phiên bản bên trong. Nút tải về mở nguồn chính thức của Microsoft.
+- Chọn ISO/WIM/ESD, liệt kê phiên bản bên trong. File do người dùng chuẩn bị; tải từ máy chủ làm sau (mục 14).
 - Sơ đồ đĩa, chọn phân vùng Windows và EFI, tự tạo EFI nếu thiếu.
 - **VMD/IRST**: ưu tiên driver đang chạy trên chính máy đó, thiếu mới dùng bộ kèm theo Gen 11–15. Nạp ở hai nơi: WinPE (để thấy ổ) và Windows mới (tránh lỗi `INACCESSIBLE_BOOT_DEVICE`).
 - **Key OEM** chỉ ghi vào Unattend khi đúng phiên bản đang cài. Key Home mà cài Pro sẽ gây lỗi.
@@ -244,7 +244,14 @@ Bài học:
 
 VMD thật vẫn chưa thử; bài virtio chỉ chứng minh cơ chế nạp driver.
 
-### Máy chỉ có ổ C: (`--stage auto`)
+### Chọn ổ chứa file cài (chủ dự án quyết định 30/12/2026)
+
+- **Người dùng tự chọn ổ.** caiwin không tự chọn, chỉ kiểm tra, làm mờ ổ không dùng được và ghi lý do: sẽ bị xoá, USB/thẻ nhớ, BitLocker, không phải NTFS, không ghi được, thiếu chỗ (`caiwin-cli drives`).
+- **Chương trình nằm trên ổ sẽ cài Windows thì khoá nút Cài**, báo chép sang ổ khác rồi chạy lại. Các tab khác vẫn dùng được.
+- **"Tạo ổ cài đặt" luôn là một lựa chọn**, cho máy chỉ có C: hoặc người muốn ổ riêng. Chọn mục này thì chạy từ C: cũng được, vì chương trình được chép sang ổ mới. Mặc định xoá sau khi cài; có thể giữ lại (`--keep-stage yes`).
+- **File ISO do người dùng chuẩn bị trước.** Tải ISO từ máy chủ làm sau. ISO nằm trên ổ sẽ bị xoá vẫn dùng được, nhưng phải cảnh báo là file sẽ mất.
+
+### Tạo ổ cài đặt (`--stage new`)
 
 1. Thu nhỏ C: đúng N MB, tạo phân vùng NTFS `CAIWIN` ngay sau C:. N = file cài + driver (ước tính từ kho driver) + dự phòng.
 2. Hỏng ở bất kỳ bước chuẩn bị nào, hoặc `cancel`: xoá phân vùng đó và nới C: đúng N MB.
@@ -267,3 +274,11 @@ Máy ảo, Secure Boot. Yêu cầu: bảng phân vùng cuối giống hệt ban 
 | Rút điện lúc đang dọn vùng tạm | Đạt |
 
 Chưa thử trên máy thật, chưa thử MBR và C: bật BitLocker.
+
+### Giao diện Tab 1 (`crates/app`, 30/12/2026)
+
+- `caiwin.exe` (Slint) gọi thư viện `caiwin_setup`, cùng code với `caiwin-cli`. Mọi việc chậm chạy ở một luồng riêng. Chương trình đòi quyền quản trị khi mở.
+- Cần nằm cùng thư mục: `caiwin.exe`, `caiwin-cli.exe`, `pe-agent.exe`, `libwim-15.dll`.
+- Lệnh hệ thống phải chạy ẩn (`caiwin_setup::hidden`): cửa sổ `diskpart` hiện ra thì người dùng có thể tắt nhầm lúc đang chia ổ.
+- Tab 2 và Tab 3 mới là dữ liệu mẫu. Chưa có: lưu cấu hình mẫu, chọn WIM/ESD rời.
+- Đạt: máy ảo, bấm chuột thật từ mở chương trình tới Windows mới, kiểu tạo ổ cài đặt (`tools/vm/test-giao-dien.py`). Trên máy thật mới mở xem, chưa bấm cài.

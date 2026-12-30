@@ -1,0 +1,20 @@
+[package]
+name = "caiwin"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+caiwin-cli = { path = "../cli" }
+caiwin-core.workspace = true
+caiwin-winsys.workspace = true
+rfd = { version = "0.15", default-features = false }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "raw-window-handle-06"] }
+
+[build-dependencies]
+slint-build = "1.19"
+
+# Chương trình đòi quyền quản trị nên không chạy được như bài kiểm thử.
+[[bin]]
+name = "caiwin"
+path = "src/main.rs"
+test = false

@@ -1,0 +1,96 @@
+// Thành phần dùng chung.
+export global C {
+    out property <color> bg: #f3f6fb;
+    out property <color> card: #ffffff;
+    out property <color> line: #d5dfec;
+    out property <color> ink: #1f2937;
+    out property <color> soft: #526174;
+    out property <color> blue: #0b5cad;
+    out property <color> tint: #e6f0fa;
+    out property <color> red: #b42318;
+    out property <color> amber: #8a5a00;
+}
+
+export component Card inherits Rectangle {
+    in property <string> title;
+    in property <string> hint;
+    background: C.card; border-radius: 8px; border-width: 1px; border-color: C.line;
+    VerticalLayout {
+        padding: 16px; spacing: 10px;
+        HorizontalLayout {
+            spacing: 10px;
+            Text { text: root.title; font-size: 15px; font-weight: 700; color: C.ink; horizontal-stretch: 0; }
+            Text { text: root.hint; font-size: 13px; color: C.soft; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+        }
+        @children
+    }
+}
+
+export component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 34px; min-width: label.preferred-width + 28px; border-radius: 6px; horizontal-stretch: 0;
+    border-width: root.primary ? 0 : 1px; border-color: C.line;
+    background: !root.enabled ? #c3cedb : root.primary ? (t.has-hover ? #0a4a8c : C.blue) : (t.has-hover ? C.tint : C.card);
+    label := Text { text: root.text; font-size: 13px; font-weight: root.primary ? 700 : 400; color: root.primary ? white : C.blue; horizontal-alignment: center; vertical-alignment: center; }
+    t := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Dòng chọn: tròn (radio) hoặc vuông (check). reason khác rỗng: không chọn được, hiện lý do.
+export component Pick inherits Rectangle {
+    in property <string> text;
+    in property <string> detail;
+    in property <string> reason;
+    in property <bool> round;
+    in property <bool> on;
+    callback clicked();
+    min-height: 26px; vertical-stretch: 0;
+    HorizontalLayout {
+        spacing: 9px;
+        VerticalLayout {
+            alignment: start; padding-top: 4px; horizontal-stretch: 0;
+            Rectangle {
+                width: 16px; height: 16px; border-radius: root.round ? 8px : 3px; border-width: 1.5px;
+                border-color: root.reason != "" ? #b7c2cf : root.on ? C.blue : #7b8a9c;
+                background: root.on && !root.round ? C.blue : C.card;
+                if root.on && root.round: Rectangle { width: 8px; height: 8px; border-radius: 4px; background: C.blue; }
+                if root.on && !root.round: Path { width: 10px; height: 8px; viewbox-width: 10; viewbox-height: 8; commands: "M 1 4 L 4 7 L 9 1"; stroke: white; stroke-width: 2px; }
+            }
+        }
+        VerticalLayout {
+            padding-top: 2px; spacing: 1px; alignment: start;
+            Text { text: root.text; font-size: 14px; color: root.reason != "" ? #8593a3 : C.ink; overflow: elide; }
+            if root.detail != "" && root.reason == "": Text { text: root.detail; font-size: 12px; color: C.soft; wrap: word-wrap; }
+            if root.reason != "": Text { text: "Không dùng được: " + root.reason; font-size: 12px; color: C.amber; wrap: word-wrap; }
+        }
+    }
+    TouchArea { enabled: root.reason == ""; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Ô đánh dấu tự nhớ trạng thái.
+export component Tick inherits Pick {
+    in-out property <bool> value;
+    on: root.value;
+    clicked => { root.value = !root.value; }
+}
+
+export component Field inherits VerticalLayout {
+    in property <string> label;
+    in-out property <string> value;
+    in property <string> placeholder;
+    spacing: 4px;
+    Text { text: root.label; font-size: 12px; color: C.soft; }
+    Rectangle {
+        height: 32px; border-radius: 6px; border-width: 1px; border-color: input.has-focus ? C.blue : C.line; background: C.card;
+        HorizontalLayout {
+            padding-left: 10px; padding-right: 10px;
+            Rectangle {
+                clip: true;
+                input := TextInput { text <=> root.value; font-size: 14px; color: C.ink; vertical-alignment: center; single-line: true; }
+                if root.value == "": Text { x: 0; text: root.placeholder; font-size: 14px; color: #76849a; vertical-alignment: center; }
+            }
+        }
+    }
+}

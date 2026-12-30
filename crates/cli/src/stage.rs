@@ -2,7 +2,7 @@
 use caiwin_core::{disk::{Partition, PartitionRef, locate}, job::{STAGE_DIR, TempStage}};
 use caiwin_winsys::{disk, volume};
 use serde::{Deserialize, Serialize};
-use std::{fs, path::Path, process::Command, thread::sleep, time::Duration};
+use std::{fs, path::Path, thread::sleep, time::Duration};
 
 type Step<T = ()> = Result<T, String>;
 const MARK: &str = "vung-tam.json";
@@ -17,7 +17,7 @@ pub struct Created { pub letter: char, pub target: Partition, pub stage: TempSta
 fn diskpart(lines: &[String]) -> Step {
     let script = std::env::temp_dir().join(format!("caiwin-{}.txt", std::process::id()));
     fs::write(&script, lines.join("\r\n") + "\r\n").map_err(|e| format!("ghi kịch bản diskpart: {e}"))?;
-    let out = Command::new("diskpart.exe").arg("/s").arg(&script).output();
+    let out = crate::hidden("diskpart.exe").arg("/s").arg(&script).output();
     let _ = fs::remove_file(&script);
     let out = out.map_err(|e| format!("diskpart: {e}"))?;
     if out.status.success() { return Ok(()); }
@@ -88,6 +88,8 @@ pub fn remove(target: &PartitionRef, stage: &TempStage) -> Step {
     let windows = locate(&disk::partitions(), target).map_err(|e| e.to_string())?.clone();
     diskpart(&[format!("select volume {}", letter_of(&windows)?), format!("extend size={}", stage.shrunk_mb)])
 }
+
+pub fn unmark(dir: &Path) -> Step { crate::prepare::remove(&dir.join(MARK)) }
 
 /// Vùng tạm này do thu nhỏ ổ C: mà có thì xoá luôn phân vùng. Trả về false nếu là ổ thường.
 pub fn remove_marked(dir: &Path) -> Step<bool> {

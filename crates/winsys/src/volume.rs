@@ -91,3 +91,12 @@ pub fn ensure_letter(volume: &str) -> io::Result<String> {
 }
 
 pub fn exists(volume: &str, relative: &str) -> bool { Path::new(&format!("{volume}{relative}")).exists() }
+
+/// Tên hệ thống file và có bị khoá ghi không.
+pub fn file_system(root: &str) -> io::Result<(String, bool)> {
+    const READ_ONLY_VOLUME: u32 = 0x0008_0000;
+    let (mut name, mut flags) = ([0u16; 32], 0);
+    let none = std::ptr::null_mut();
+    if unsafe { GetVolumeInformationW(wide(root).as_ptr(), none, 0, none.cast(), none.cast(), &mut flags, name.as_mut_ptr(), 32) } == 0 { return Err(io::Error::last_os_error()); }
+    Ok((text(&name), flags & READ_ONLY_VOLUME != 0))
+}

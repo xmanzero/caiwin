@@ -49,3 +49,27 @@ fn read_disk(number: u32) -> io::Result<Vec<Partition>> {
 pub fn partitions() -> Vec<Partition> {
     (0..64).filter_map(|n| read_disk(n).ok()).flatten().collect()
 }
+
+/// Đĩa cắm ngoài (USB, FireWire, thẻ SD). Không đọc được thì coi là cắm ngoài cho an toàn.
+pub fn is_external(number: u32) -> bool {
+    let read = || -> io::Result<i32> {
+        let disk = open_device(&format!(r"\\.\PhysicalDrive{number}"))?;
+        // PropertyId = StorageDeviceProperty (0), QueryType = PropertyStandardQuery (0).
+        let (ask, mut out, mut got) = ([0u32; 3], [0u32; 256], 0);
+        let ok = unsafe { DeviceIoControl(disk.as_raw_handle(), IOCTL_STORAGE_QUERY_PROPERTY, ask.as_ptr().cast(), 12, out.as_mut_ptr().cast(), 1024, &mut got, null_mut()) };
+        // STORAGE_DEVICE_DESCRIPTOR: BusType nằm ở byte 28.
+        if ok == 0 || got < 32 { Err(io::Error::last_os_error()) } else { Ok(out[7] as i32) }
+    };
+    const FIREWIRE: i32 = 4;
+    const USB: i32 = 7;
+    const SD: i32 = 12;
+    read().map_or(true, |bus| matches!(bus, FIREWIRE | USB | SD))
+}
+
+/// Phân vùng mã hoá BitLocker, kể cả đang mở khoá: đọc thẳng từ đĩa nên thấy dữ liệu thô. Cần quyền quản trị.
+pub fn is_bitlocker(p: &Partition) -> io::Result<bool> {
+    let disk = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(format!(r"\\.\PhysicalDrive{}", p.disk_number))?;
+    let mut sector = [0u8; 4096];
+    let n = std::os::windows::fs::FileExt::seek_read(&disk, &mut sector, p.reference.offset)?;
+    Ok(n >= 11 && &sector[3..11] == b"-FVE-FS-")
+}

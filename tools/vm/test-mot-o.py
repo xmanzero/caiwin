@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Máy chỉ có ổ C: (--stage auto): thu nhỏ C: làm vùng tạm, cài, rồi trả lại. Bảng phân vùng cuối phải giống hệt ban đầu.
+"""Máy chỉ có ổ C: (--stage new): thu nhỏ C: làm vùng tạm, cài, rồi trả lại. Bảng phân vùng cuối phải giống hệt ban đầu.
 D: của máy ảo chỉ để điều khiển bài thử, caiwin không dùng tới.
-Dùng: test-mot-o.py binh-thuong | truoc-xoa | sau-format | sau-boot | dang-don | huy"""
+Dùng: test-mot-o.py binh-thuong | truoc-xoa | sau-format | sau-boot | dang-don | huy | giu-lai"""
 import json, re, sys
 from vmlib import ROOT, STAGE_OFF, STAGE_SIZE, VM
 
@@ -11,7 +11,7 @@ HUY = r"""@echo off
 cd /d %1\CaiWin.tmp
 if exist test.done goto sau
 echo x> test.done
-set A=--target C --stage auto --image install.wim --index 1 --sdi pe.sdi --unattend unattend.xml
+set A=--target C --stage new --image install.wim --index 1 --sdi pe.sdi --unattend unattend.xml
 rem 1: boot.wim hong -> phai tu tra lai o C:
 caiwin-cli.exe prepare %A% --pe hong.wim > prepare.log 2>&1
 >>caiwin.log echo [caiwin] hong ma=%errorlevel%
@@ -50,8 +50,9 @@ def text(name, body):
 def count(s): return vm.log().count(s)
 try:
     for src, dst in ((f"{ROOT}/pe/iso-files/sources/boot.wim", "pe.wim"), (f"{ROOT}/pe/iso-files/boot/boot.sdi", "pe.sdi"), (f"{ROOT}/unattend.xml", "unattend.xml"),
-                     (text("test.cmd", HUY) if case == "huy" else f"{ROOT}/test.cmd", "test.cmd"), (text("stage.txt", "auto\n"), "stage.txt"), (text("hong.wim", "khong phai wim"), "hong.wim"),
+                     (text("test.cmd", HUY) if case == "huy" else f"{ROOT}/test.cmd", "test.cmd"), (text("stage.txt", "new\n"), "stage.txt"), (text("hong.wim", "khong phai wim"), "hong.wim"),
                      *((f"{ROOT}/dist/{f}", f) for f in ("caiwin-cli.exe", "pe-agent.exe", "libwim-15.dll"))): put(src, dst)
+    if case == "giu-lai": put(text("them.txt", "--keep-stage yes\n"), "them.txt")
     if case == "huy":
         vm.start(pe=False, no_reboot=True); checks["chay xong"] = vm.wait(400, until="huy-xong"); vm.wait(90); vm.power_cut(); log = vm.log()
         checks["hong thi bao loi"] = "] hong ma=1" in log; checks["chuan bi duoc"] = "] chuan-bi ma=0" in log; checks["huy duoc"] = "] huy ma=0" in log
@@ -71,7 +72,11 @@ try:
             vm.start(pe=False); checks["khoi dong lai"] = vm.wait(300); vm.power_cut(); log = vm.log()
             checks["toi Desktop"] = "desktop user=KyThuat" in log; checks["don xong"] = "don xong" in log and "don LOI" not in log
     if case != "truoc-xoa":
-        checks["bang phan vung nhu ban dau"] = vm.parts() == first
+        if case == "giu-lai":
+            checks["o cai dat con nguyen"] = vm.parts() == mid
+            o = next(p for p in mid if p[2] not in OLD_IDS)
+            checks["da bo dau vung tam"] = "vung-tam.json" not in vm.on_part(o[0], o[1], "ro", "ntfsls", "-f", "@", "-p", "CaiWin.tmp") and "job.json" in vm.on_part(o[0], o[1], "ro", "ntfsls", "-f", "@", "-p", "CaiWin.tmp")
+        else: checks["bang phan vung nhu ban dau"] = vm.parts() == first
         bcd = vm.read("CaiWin.tmp/bcd-sau.txt"); checks["BCD sach"] = bool(bcd) and "CaiWin" not in bcd
     checks["phan vung moi nguyen ven"] = vm.decoy_ok()
 finally: vm.close()

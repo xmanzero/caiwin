@@ -35,3 +35,50 @@ pub fn flush_software() -> std::io::Result<()> {
     };
     if rc == 0 { Ok(()) } else { Err(std::io::Error::from_raw_os_error(rc as i32)) }
 }
+
+fn reg_text(key: &str, name: &str) -> Option<String> {
+    let (mut buf, mut size) = ([0u16; 256], 512u32);
+    let rc = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, wide(key).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_SZ, null_mut(), buf.as_mut_ptr().cast(), &mut size) };
+    (rc == 0).then(|| String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(256)]).trim().to_owned())
+}
+
+pub fn cpu() -> String { reg_text(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").unwrap_or_default() }
+
+pub fn computer_name() -> String { reg_text(r"SYSTEM\CurrentControlSet\Control\ComputerName\ActiveComputerName", "ComputerName").unwrap_or_default() }
+
+/// RAM lắp trong máy, làm tròn GB.
+pub fn ram_gb() -> u64 {
+    let mut kb = 0;
+    unsafe { windows_sys::Win32::System::SystemInformation::GetPhysicallyInstalledSystemMemory(&mut kb) };
+    (kb + (1 << 19)) >> 20
+}
+
+/// Card màn hình đang nối với màn hình chính, hoặc card đầu tiên.
+pub fn gpu() -> String {
+    use windows_sys::Win32::Graphics::Gdi::{DISPLAY_DEVICE_PRIMARY_DEVICE, DISPLAY_DEVICEW, EnumDisplayDevicesW};
+    let mut all = Vec::new();
+    for i in 0.. {
+        let mut d = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..unsafe { std::mem::zeroed() } };
+        if unsafe { EnumDisplayDevicesW(std::ptr::null(), i, &mut d, 0) } == 0 { break; }
+        let name = String::from_utf16_lossy(&d.DeviceString[..d.DeviceString.iter().position(|&c| c == 0).unwrap_or(128)]);
+        all.push((d.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE == 0, name));
+    }
+    all.into_iter().min().map(|(_, n)| n).unwrap_or_default()
+}
+
+/// Bộ điều khiển Intel VMD đang bật: thiếu driver thì WinPE không thấy ổ.
+pub fn has_vmd() -> bool {
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{CM_GETIDLIST_FILTER_ENUMERATOR, CM_GETIDLIST_FILTER_PRESENT, CM_Get_Device_ID_List_SizeW, CM_Get_Device_ID_ListW};
+    const IDS: [&str; 6] = ["DEV_201D", "DEV_9A0B", "DEV_467F", "DEV_A77F", "DEV_7D0B", "DEV_AD0B"];
+    let (flags, pci, mut len) = (CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT, wide("PCI"), 0);
+    if unsafe { CM_Get_Device_ID_List_SizeW(&mut len, pci.as_ptr(), flags) } != 0 { return false; }
+    let mut buf = vec![0u16; len as usize];
+    if unsafe { CM_Get_Device_ID_ListW(pci.as_ptr(), buf.as_mut_ptr(), len, flags) } != 0 { return false; }
+    String::from_utf16_lossy(&buf).split('\0').any(|d| d.contains("VEN_8086") && IDS.iter().any(|i| d.contains(i)))
+}
+
+/// Máy có key Windows nhúng trong BIOS (bảng ACPI MSDM). Không đọc nội dung key.
+pub fn has_oem_key() -> bool {
+    let table = u32::from_le_bytes(*b"MSDM");
+    unsafe { windows_sys::Win32::System::SystemInformation::GetSystemFirmwareTable(u32::from_be_bytes(*b"ACPI"), table, null_mut(), 0) > 0 }
+}
