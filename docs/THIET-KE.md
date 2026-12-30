@@ -227,7 +227,8 @@ Chưa thử: BIOS cũ/MBR, VMD, BitLocker đang bật, ISO dùng `install.esd`, 
 
 ### Driver (30/12/2026)
 
-- Mặc định `prepare` xuất mọi driver hãng thứ ba của Windows đang chạy (`pnputil /export-driver`) vào `CaiWin.tmp\driver-may`, bỏ nhóm máy in. `--drivers none` để tắt; `--driver-dir THU-MUC` để thêm driver ngoài (Intel VMD/RST…).
+- **Người dùng chọn khi cài** (chủ dự án yêu cầu 30/12/2026; giao diện Tab 1 phải có lựa chọn này): `--drivers all` nạp lại mọi driver của máy (mặc định), `storage` chỉ driver ổ cứng, `none` không nạp. `--driver-dir THU-MUC` thêm driver ngoài (Intel VMD/RST…). Chọn `none` trên máy có VMD thì WinPE không thấy ổ và tự về Windows cũ.
+- Driver được xuất bằng `pnputil /export-driver` vào `CaiWin.tmp\driver-may`, luôn bỏ nhóm máy in.
 - Driver nhóm ổ cứng (theo `ClassGuid`) được đưa thêm vào `boot.wim`; `pe-agent` chạy `drvload` trước khi tìm vùng tạm. Các gói còn lại chỉ nạp vào Windows mới, bằng `dism /Add-Driver` sau khi bung image.
 - Nạp driver lỗi thì chỉ ghi nhật ký (`driver-loi`), không dừng: lúc đó Windows cũ đã bị xoá.
 
@@ -242,3 +243,27 @@ Bài học:
 - `bcdedit /enum {guid}` trả mã 0 cả khi mục không tồn tại. Phải tìm GUID trong đầu ra.
 
 VMD thật vẫn chưa thử; bài virtio chỉ chứng minh cơ chế nạp driver.
+
+### Máy chỉ có ổ C: (`--stage auto`)
+
+1. Thu nhỏ C: đúng N MB, tạo phân vùng NTFS `CAIWIN` ngay sau C:. N = file cài + driver (ước tính từ kho driver) + dự phòng.
+2. Hỏng ở bất kỳ bước chuẩn bị nào, hoặc `cancel`: xoá phân vùng đó và nới C: đúng N MB.
+3. WinPE chép chương trình dọn vào `C:\ProgramData\CaiWin` của Windows mới. Lần đăng nhập đầu chạy `finish`: gỡ mục khởi động, chép nhật ký, xoá vùng tạm, nới C:.
+4. `finish` đặt tác vụ `CaiWinDon` chạy lúc khởi động trước khi xoá, gỡ khi xong: mất điện giữa chừng thì lần sau làm tiếp.
+
+- Tác vụ hẹn giờ vừa tạo sẽ mất khi mất điện (Registry còn trong bộ nhớ, dù file tác vụ đã có). Phải `RegFlushKey` rồi flush C: trước khi xoá vùng tạm.
+- Lúc Windows vừa khởi động, `diskpart` có thể báo lỗi vì dịch vụ đĩa chưa sẵn sàng: `finish` thử lại tới 2 phút.
+- Vùng tạm chỉ bị xoá khi khớp đủ GUID đĩa, GUID phân vùng, vị trí, dung lượng và nằm sau C:.
+- `unattend.xml` phải gọi `finish`; ứng dụng chính sẽ tự sinh. File unattend ngoài không có lệnh này thì vùng tạm nằm lại.
+- Có kế hoạch cài khác chưa xong trên ổ nào đó thì `prepare` từ chối.
+
+Máy ảo, Secure Boot. Yêu cầu: bảng phân vùng cuối giống hệt ban đầu.
+
+| Thử | Kết quả |
+|---|---|
+| Cài bình thường | Đạt |
+| boot.wim hỏng → tự trả lại; chuẩn bị xong rồi huỷ | Đạt |
+| Rút điện trước khi xoá / sau format / sau tạo khởi động | Đạt cả ba |
+| Rút điện lúc đang dọn vùng tạm | Đạt |
+
+Chưa thử trên máy thật, chưa thử MBR và C: bật BitLocker.

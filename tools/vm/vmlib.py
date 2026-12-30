@@ -104,6 +104,11 @@ class VM:
     def read(self, path, offset=STAGE_OFF, size=STAGE_SIZE):
         return self.on_part(offset, size, "ro", "ntfscat", "-f", "@", path)
 
+    def parts(self):
+        """Bảng phân vùng hiện tại: [(offset, size, partition_guid)]."""
+        t = json.loads(self.on_part(0, 0, "ro", "sfdisk", "-J", "@"))["partitiontable"]
+        return sorted((p["start"] * 512, p["size"] * 512, p["uuid"]) for p in t["partitions"])
+
     def log(self): return self.read("CaiWin.tmp/caiwin.log")
     def decoy_ok(self): return self.read("CaiWin.tmp/moi.txt", DECOY_OFF, DECOY_SIZE) == open(f"{ROOT}/disk/moi.txt").read()
 

@@ -23,3 +23,15 @@ pub fn is_winpe() -> bool {
 pub fn secure_boot() -> Option<bool> {
     reg_dword(r"SYSTEM\CurrentControlSet\Control\SecureBoot\State", "UEFISecureBootEnabled").map(|v| v == 1)
 }
+
+/// Ghi HKLM\SOFTWARE xuống đĩa ngay. Windows giữ thay đổi Registry trong bộ nhớ nhiều giây;
+/// tác vụ hẹn giờ vừa tạo sẽ mất nếu mất điện, dù file của nó vẫn còn.
+pub fn flush_software() -> std::io::Result<()> {
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegFlushKey, RegOpenKeyExW};
+    let mut key = std::ptr::null_mut();
+    let rc = unsafe {
+        let rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, crate::wide("SOFTWARE").as_ptr(), 0, KEY_READ, &mut key);
+        if rc != 0 { rc } else { let rc = RegFlushKey(key); RegCloseKey(key); rc }
+    };
+    if rc == 0 { Ok(()) } else { Err(std::io::Error::from_raw_os_error(rc as i32)) }
+}

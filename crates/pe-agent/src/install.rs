@@ -1,6 +1,6 @@
 //! Quy trình cài trong WinPE. Mọi bước chạy lại được từ đầu sau khi mất điện.
 use crate::stage::Stage;
-use caiwin_core::{disk::{Partition, PartitionRef, locate}, job::{Job, Phase}};
+use caiwin_core::{disk::{Partition, PartitionRef, locate}, job::{AFTER_DIR, Job, Phase}};
 use caiwin_winsys::{disk, machine, volume};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Read, os::windows::process::CommandExt, path::Path, process::{Command, Stdio}, time::{Duration, Instant}};
@@ -95,6 +95,12 @@ fn steps(stage: &Stage, progress: Progress, committed: &mut bool) -> Step {
     if let Some(xml) = unattend {
         let panther = format!("{root}Windows\\Panther");
         fs::create_dir_all(&panther).and_then(|_| fs::write(format!("{panther}\\unattend.xml"), xml)).map_err(|e| format!("ghi unattend: {e}"))?;
+    }
+    // Chương trình dọn dẹp chạy từ ổ mới, vì vùng tạm có thể bị xoá.
+    let after = format!("{root}{AFTER_DIR}");
+    fs::create_dir_all(&after).map_err(|e| format!("tạo {AFTER_DIR}: {e}"))?;
+    for f in ["caiwin-cli.exe", "job.json", "bcd-ids.txt"] {
+        if stage.dir.join(f).exists() { fs::copy(stage.dir.join(f), format!("{after}\\{f}")).map_err(|e| format!("chép {f}: {e}"))?; }
     }
     progress("Đang tạo khởi động", 1.0);
     exec(stage, "bcdboot.exe", &[&format!("{root}Windows"), "/s", efi_root.trim_end_matches('\\'), "/f", "UEFI"])?;

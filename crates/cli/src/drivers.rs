@@ -1,6 +1,41 @@
 //! Sao lưu driver của Windows đang chạy vào vùng tạm và chọn driver ổ cứng cho WinPE.
 use caiwin_core::inf::{self, Class};
-use std::{fs, path::{Path, PathBuf}, process::Command};
+use std::{collections::HashSet, fs, path::{Path, PathBuf}, process::Command};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Keep { All, Storage, None }
+
+impl Keep {
+    pub fn parse(text: &str) -> Step<Self> {
+        match text { "all" => Ok(Self::All), "storage" => Ok(Self::Storage), "none" => Ok(Self::None), _ => Err("--drivers phải là all, storage hoặc none".into()) }
+    }
+    pub fn label(self) -> &'static str {
+        match self { Self::All => "nạp lại mọi driver của máy", Self::Storage => "chỉ nạp lại driver ổ cứng", Self::None => "không nạp driver của máy" }
+    }
+    /// Máy in luôn bị bỏ: Windows tự có, gói cũ hay kéo theo lỗi.
+    fn wants(self, class: Class) -> bool {
+        match self { Self::All => class != Class::Printer, Self::Storage => class == Class::Storage, Self::None => false }
+    }
+}
+
+/// Dung lượng các gói sẽ được xuất, tính từ kho driver mà chưa ghi gì. Gói hãng thứ ba có bản sao .inf là oem*.inf.
+pub fn estimate(keep: Keep) -> Step<u64> {
+    if keep == Keep::None { return Ok(0); }
+    let windows = PathBuf::from(std::env::var_os("SystemRoot").ok_or("thiếu SystemRoot")?);
+    let list = |p: &Path| fs::read_dir(p).map(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>()).map_err(|e| format!("đọc {}: {e}", p.display()));
+    let is_inf = |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("inf"));
+    let oem: HashSet<Vec<u8>> = list(&windows.join("INF"))?.into_iter().filter(is_inf)
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().starts_with("oem"))).filter_map(|p| fs::read(p).ok())
+        .filter(|b| keep.wants(inf::class(b))).collect();
+    let sizes: HashSet<u64> = oem.iter().map(|b| b.len() as u64).collect();
+    let mut total = 0;
+    for package in list(&windows.join("System32\\DriverStore\\FileRepository"))? {
+        let hit = list(&package).unwrap_or_default().iter().filter(|p| is_inf(p))
+            .any(|p| fs::metadata(p).is_ok_and(|m| sizes.contains(&m.len())) && fs::read(p).is_ok_and(|b| oem.contains(&b)));
+        if hit { total += size(&package)?; }
+    }
+    Ok(total)
+}
 
 type Step<T = ()> = Result<T, String>;
 
@@ -34,8 +69,8 @@ pub fn clean(dir: &Path) -> Step {
     }
 }
 
-/// Xuất mọi driver hãng thứ ba. Bỏ máy in: Windows tự có, gói cũ hay kéo theo lỗi. Trả về số gói.
-pub fn backup(dir: &Path) -> Step<usize> {
+/// Xuất driver hãng thứ ba rồi bỏ các nhóm không cần. Trả về số gói giữ lại.
+pub fn backup(dir: &Path, keep: Keep) -> Step<usize> {
     clean(dir)?;
     fs::create_dir_all(dir).map_err(|e| format!("tạo {}: {e}", dir.display()))?;
     let out = Command::new("pnputil.exe").args(["/export-driver", "*"]).arg(dir).output().map_err(|e| format!("pnputil: {e}"))?;
@@ -48,7 +83,7 @@ pub fn backup(dir: &Path) -> Step<usize> {
     for (inf, class) in found {
         // pnputil tạo mỗi gói một thư mục ngay dưới dir.
         let package = inf.strip_prefix(dir).ok().and_then(|p| p.components().next()).map(|c| dir.join(c));
-        match (class, package) { (Class::Printer, Some(p)) if p != inf => clean(&p)?, _ => kept += 1 }
+        match package { Some(p) if p != inf && !keep.wants(class) => clean(&p)?, _ => kept += 1 }
     }
     Ok(kept)
 }

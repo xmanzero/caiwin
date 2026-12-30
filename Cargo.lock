@@ -454,6 +454,7 @@ dependencies = [
  "caiwin-core",
  "caiwin-image",
  "caiwin-winsys",
+ "serde",
  "serde_json",
  "sha2",
 ]

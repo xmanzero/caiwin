@@ -1,13 +1,16 @@
 //! Chuẩn bị cài lại, chạy trong Windows cũ. Không format gì: chỉ ghi vùng tạm và hẹn khởi động.
-//! Dùng: caiwin-cli plan|prepare --target C --stage D --iso F --index N [--unattend F]
-//!         [--drivers backup|none]  mặc định sao lưu driver đang có và nạp lại vào Windows mới
+//! Dùng: caiwin-cli plan|prepare --target C --stage D|auto --iso F --index N [--unattend F]
+//!         [--drivers all|storage|none]  driver của Windows đang chạy nạp lại vào Windows mới:
+//!                                       tất cả (mặc định), chỉ driver ổ cứng, hoặc không
 //!         [--driver-dir THU-MUC]   thêm driver ngoài, ví dụ Intel VMD/RST
 //!       (thay --iso bằng --image F --pe boot.wim --sdi boot.sdi nếu đã tách sẵn)
 //!       caiwin-cli info --iso F | --image F
+//!       --stage auto: thu nhỏ ổ cài để tạo vùng tạm, cài xong tự xoá và trả lại dung lượng
 //!       caiwin-cli cancel --stage D
-//!       caiwin-cli finish   (chạy từ vùng tạm, trong Windows mới)
+//!       caiwin-cli finish   (chạy từ ProgramData\CaiWin, trong Windows mới)
 mod drivers;
 mod prepare;
+mod stage;
 
 use std::{collections::HashMap, process::ExitCode};
 

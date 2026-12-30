@@ -22,6 +22,9 @@ pub struct Job {
     /// Thư mục driver trong vùng tạm, nạp vào Windows mới sau khi bung image.
     #[serde(default)]
     pub drivers: Vec<String>,
+    /// Vùng tạm là phân vùng riêng do thu nhỏ ổ Windows: Windows mới phải xoá nó đi.
+    #[serde(default)]
+    pub temp_stage: Option<TempStage>,
     /// GUID mục khởi động WinPE trong BCD, để đặt làm mặc định trước khi format.
     pub pe_boot_entry: Option<String>,
 }
@@ -29,6 +32,17 @@ pub struct Job {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Image { pub file: String, pub index: u32, pub sha256: String }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TempStage {
+    pub partition: PartitionRef,
+    /// Số MB đã lấy của ổ Windows, để trả lại đúng bằng đó.
+    pub shrunk_mb: u64,
+}
+
+/// Thư mục trong Windows mới chứa chương trình dọn dẹp và nhật ký.
+pub const AFTER_DIR: &str = "ProgramData\\CaiWin";
 
 /// Tên file trong vùng tạm không được trỏ ra ngoài.
 fn plain_name(name: &str) -> bool {
@@ -43,6 +57,7 @@ impl Job {
         let job: Job = serde_json::from_str(text).map_err(|e| format!("job.json hỏng: {e}"))?;
         if job.id.is_empty() { return Err("job.json thiếu mã lần cài".into()); }
         if job.target == job.efi { return Err("phân vùng cài trùng phân vùng EFI".into()); }
+        if job.temp_stage.as_ref().is_some_and(|t| t.partition == job.target || t.partition == job.efi || t.shrunk_mb == 0) { return Err("vùng tạm không hợp lệ".into()); }
         if job.image.index == 0 || job.image.sha256.len() != 64 { return Err("thông tin image không hợp lệ".into()); }
         if !plain_name(&job.image.file) || !job.unattend.as_deref().is_none_or(plain_name) || !job.drivers.iter().all(|d| plain_name(d)) { return Err("tên file trong job.json không hợp lệ".into()); }
         Ok(job)
@@ -74,6 +89,12 @@ mod tests {
           "image":{{"file":"{file}","index":6,"sha256":"{}"}},"unattend":null,"pe_boot_entry":null}}"#, "a".repeat(64))
     }
     #[test] fn doc_job_hop_le() { assert_eq!(Job::parse(&json(1, "E", "install.wim")).unwrap().image.index, 6); }
+    #[test] fn vung_tam_khong_duoc_trung_o_cai() {
+        let with = |p: &str| Job::parse(&json(1, "E", "install.wim").replace(r#""unattend""#, &format!(
+            r#""temp_stage":{{"partition":{{"style":"gpt","disk_guid":"D","partition_guid":"{p}","offset":1,"size":2}},"shrunk_mb":9}},"unattend""#)));
+        assert_eq!(with("T").unwrap().temp_stage.unwrap().shrunk_mb, 9);
+        assert!(with("W").is_err() && with("E").is_err());
+    }
     #[test] fn driver_khong_duoc_tro_ra_ngoai() {
         let with = |d: &str| Job::parse(&json(1, "E", "install.wim").replace(r#""unattend""#, &format!(r#""drivers":["{d}"],"unattend""#)));
         assert_eq!(with("driver-may").unwrap().drivers, ["driver-may"]);
