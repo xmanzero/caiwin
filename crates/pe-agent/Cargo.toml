@@ -12,4 +12,5 @@ sha2.workspace = true
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
 
 [build-dependencies]
+winresource = "0.1"
 slint-build = "1.19"

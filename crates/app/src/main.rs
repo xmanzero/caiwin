@@ -49,6 +49,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let stop = Arc::new(AtomicBool::new(false));
     let worker = { let (weak, stop) = (ui.as_weak(), stop.clone()); std::thread::spawn(move || work::run(tasks, weak, stop)) };
     let s = ui.global::<S>();
+    s.set_version(env!("CARGO_PKG_VERSION").into());
 
     let refresh = { let (weak, send) = (ui.as_weak(), send.clone()); move || if let Some(ui) = weak.upgrade() {
         ui.global::<S>().set_busy(true);

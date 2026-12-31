@@ -11,6 +11,7 @@ rfd = { version = "0.15", default-features = false }
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "raw-window-handle-06"] }
 
 [build-dependencies]
+winresource = "0.1"
 slint-build = "1.19"
 
 # Chương trình đòi quyền quản trị nên không chạy được như bài kiểm thử.

@@ -77,6 +77,8 @@ copy target\release\pe-agent.exe dist
 copy third_party\wimlib\libwim-15.dll dist
 ```
 
+Các bản đã phát hành và thay đổi: [CHANGELOG.md](CHANGELOG.md). Cách phát hành bản mới: đầu file [tools/release.py](tools/release.py).
+
 ## Đã thử tới đâu
 
 - **Máy thật:** một máy Intel Gen 12, UEFI, Secure Boot, cài từ Windows 10 lên 11 và cài lại Windows 11.

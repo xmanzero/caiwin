@@ -22,6 +22,7 @@
 //!       caiwin-cli restore --from THU-MUC-SAO-LUU [--pick MA,...]
 //!       (prepare --restore THU-MUC-SAO-LUU: tự khôi phục vào Windows mới)
 //!       caiwin-cli sau-cai   (chạy từ ProgramData\CaiWin, trong Windows mới)
+//!       caiwin-cli version
 //!       caiwin-cli finish   (chạy từ ProgramData\CaiWin, trong Windows mới)
 use caiwin_setup::{after, backup, bitlocker, prepare, store};
 use std::{cell::RefCell, collections::HashMap, process::ExitCode};
@@ -100,6 +101,7 @@ fn run() -> Result<(), String> {
             Ok(()) }
         "sau-cai" => { let (_, c) = after::chosen()?; let rows = after::rows(&c);
             after::resume(&|i, s| println!("{}: {s:?}", rows[i].name)).map(|_| ()) }
+        "version" => { println!("caiwin.net {} {}", env!("CARGO_PKG_VERSION"), caiwin_core::BUILD); Ok(()) }
         "finish" => prepare::finish(),
         "cancel" => prepare::cancel(&opt).map(|m| println!("{m}")),
         _ => Err("lệnh phải là info, drives, list, plan, prepare, cancel, backup, restore, download, apply, sau-cai hoặc finish".into()),

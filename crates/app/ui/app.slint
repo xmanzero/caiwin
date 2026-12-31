@@ -277,6 +277,7 @@ export global S {
     in-out property <string> need;
     in-out property <string> drivers: "all";
     in-out property <string> driver-size;
+    in-out property <string> version;
     in-out property <string> driver-dir;
     // Ổ dữ liệu có BitLocker. letter dạng "E:"; reason khác rỗng thì không tắt được từ đây.
     in-out property <[DriveRow]> secret; in-out property <string> keys;
@@ -351,7 +352,7 @@ component Dialog inherits Rectangle {
 
 export component MainWindow inherits Window {
     in-out property <int> tab;
-    title: "caiwin.net";
+    title: "caiwin.net " + S.version;
     preferred-width: 1120px; preferred-height: 790px; min-width: 980px; min-height: 640px;
     background: C.bg; default-font-family: "Segoe UI";
     VerticalLayout {
@@ -360,7 +361,8 @@ export component MainWindow inherits Window {
             HorizontalLayout {
                 padding-left: 20px; padding-right: 20px; spacing: 4px;
                 Text { text: "caiwin.net"; font-size: 20px; font-weight: 800; color: C.blue; vertical-alignment: center; }
-                Rectangle { width: 18px; }
+                Text { text: S.version; font-size: 12px; color: C.soft; vertical-alignment: center; }
+                Rectangle { width: 14px; }
                 Tab { text: "Cài Windows"; on: root.tab == 0; clicked => { root.tab = 0; } }
                 Tab { text: "Sao lưu, khôi phục"; on: root.tab == 1; clicked => { root.tab = 1; } }
                 Tab { text: "Sau khi cài"; on: root.tab == 2; clicked => { root.tab = 2; } }
