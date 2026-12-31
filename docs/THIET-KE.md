@@ -426,4 +426,4 @@ Trước bản 0.3.0, mở caiwin trong WinPE vẫn đòi vùng tạm trên ổ 
 - Windows cũ đã hẹn một lần cài lại chưa chạy: gỡ mục khởi động đó và cất `job.json`, không thì lần khởi động kế tiếp sẽ xoá Windows vừa cài.
 - Mất điện sau khi xoá: Windows cũ đã mất, vào lại WinPE và cài lại. Chấp nhận, vì người dùng đang có sẵn WinPE và bộ cài.
 
-Kiểm tra: `test-winpe.py part|part-hen|disk` (WinPE gốc, `DIA=|-mbr|-mbr1`, `BO=w10.esd|w11.esd|iso`), và bấm tay giao diện trong Hiren's BootCD PE 2.0.3. Chưa thử: máy thật, ổ BitLocker, VMD.
+Kiểm tra: `test-winpe.py part|part-hen|part-bl|disk` (WinPE gốc, `DIA=|-mbr|-mbr1`, `BO=w10.esd|w11.esd|iso`), và bấm tay giao diện trong Hiren's BootCD PE 2.0.3. Ổ C: cũ đang khoá BitLocker: cài được (máy ảo). Chưa thử: máy thật, VMD.
