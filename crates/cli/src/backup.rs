@@ -284,7 +284,7 @@ fn profile_names() -> serde_json::Value {
 }
 
 pub fn open(dir: &Path) -> Step<Manifest> {
-    let text = fs::read_to_string(dir.join(MANIFEST)).map_err(|_| format!("{} không phải bản sao lưu hoàn chỉnh của caiwin", dir.display()))?;
+    let text = fs::read_to_string(dir.join(MANIFEST)).map_err(|_| format!("{} không phải bản sao lưu hoàn chỉnh của caiwin.net", dir.display()))?;
     let m: Manifest = serde_json::from_str(&text).map_err(|e| format!("{MANIFEST} hỏng: {e}"))?;
     if m.version != VERSION { return Err(format!("bản sao lưu phiên bản {} không hỗ trợ", m.version)); }
     if m.items.iter().any(|i| i.id.contains(['\\', '/', ':', '.'])) { return Err(format!("{MANIFEST} không hợp lệ")); }
@@ -310,7 +310,7 @@ pub fn locate(r: &Restore) -> Step<PathBuf> {
         }
         std::thread::sleep(std::time::Duration::from_secs(2));
     }
-    Err("không thấy ổ chứa bản sao lưu. Cắm lại ổ, mở caiwin và chọn Khôi phục từ bản có sẵn".into())
+    Err("không thấy ổ chứa bản sao lưu. Cắm lại ổ, mở caiwin.net và chọn Khôi phục từ bản có sẵn".into())
 }
 
 /// Khôi phục một mục. Không bao giờ ghi đè file đang có.

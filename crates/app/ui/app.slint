@@ -156,7 +156,7 @@ component Install inherits HorizontalLayout {
             }
             Field { label: "Mật khẩu"; value <=> S.password; placeholder: "Để trống nếu không cần"; }
             Tick { text: "Không tự mã hoá ổ (BitLocker)"; value <=> S.no-encrypt; }
-            Text { text: "caiwin tự bỏ qua các bước hỏi lần đầu và yêu cầu đăng nhập Microsoft."; font-size: 12px; color: C.soft; wrap: word-wrap; }
+            Text { text: "caiwin.net tự bỏ qua các bước hỏi lần đầu và yêu cầu đăng nhập Microsoft."; font-size: 12px; color: C.soft; wrap: word-wrap; }
         }
     }
 }
@@ -351,7 +351,7 @@ component Dialog inherits Rectangle {
 
 export component MainWindow inherits Window {
     in-out property <int> tab;
-    title: "caiwin";
+    title: "caiwin.net";
     preferred-width: 1120px; preferred-height: 790px; min-width: 980px; min-height: 640px;
     background: C.bg; default-font-family: "Segoe UI";
     VerticalLayout {
@@ -359,7 +359,7 @@ export component MainWindow inherits Window {
             height: 52px; background: C.card; vertical-stretch: 0;
             HorizontalLayout {
                 padding-left: 20px; padding-right: 20px; spacing: 4px;
-                Text { text: "caiwin"; font-size: 20px; font-weight: 800; color: C.blue; vertical-alignment: center; }
+                Text { text: "caiwin.net"; font-size: 20px; font-weight: 800; color: C.blue; vertical-alignment: center; }
                 Rectangle { width: 18px; }
                 Tab { text: "Cài Windows"; on: root.tab == 0; clicked => { root.tab = 0; } }
                 Tab { text: "Sao lưu, khôi phục"; on: root.tab == 1; clicked => { root.tab = 1; } }
@@ -437,7 +437,7 @@ export component AfterWindow inherits Window {
     in property <bool> reboot;
     in property <string> summary;
     callback restart(); callback close();
-    title: "caiwin"; preferred-width: 640px; preferred-height: 600px; min-width: 520px; min-height: 400px;
+    title: "caiwin.net"; preferred-width: 640px; preferred-height: 600px; min-width: 520px; min-height: 400px;
     background: C.bg; default-font-family: "Segoe UI";
     VerticalLayout {
         padding: 22px; spacing: 14px;

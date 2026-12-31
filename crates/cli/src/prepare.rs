@@ -148,7 +148,7 @@ fn bundled(name: &str) -> Step<PathBuf> {
     if !p.is_file() { return Err(format!("thiếu {name} cạnh chương trình")); }
     // WinPE chạy pe-agent của bản khác thì không đọc được kế hoạch, và chỉ báo lỗi sau khi máy đã khởi động lại.
     if name.ends_with(".exe") && !caiwin_core::same_build(&fs::read(&p).map_err(|e| format!("đọc {name}: {e}"))?) {
-        return Err(format!("{} khác bản với chương trình đang chạy. Hãy chép lại cả thư mục caiwin", p.display()));
+        return Err(format!("{} khác bản với chương trình đang chạy. Hãy chép lại cả thư mục caiwin.net", p.display()));
     }
     Ok(p)
 }
@@ -563,9 +563,9 @@ fn guid_in(text: &str) -> Option<String> {
 fn add_boot(dir: &Path, letter: char) -> Step<String> {
     let ids = dir.join("bcd-ids.txt");
     let new = |args: &[&str]| guid_in(&bcd(args)?).ok_or("không đọc được GUID từ bcdedit".to_string());
-    let ram = new(&["/create", "/d", "CaiWin ramdisk", "/device"])?;
+    let ram = new(&["/create", "/d", "caiwin.net", "/device"])?;
     write(&ids, ram.as_bytes())?;
-    let os = new(&["/create", "/d", "CaiWin WinPE", "/application", "osloader"])?;
+    let os = new(&["/create", "/d", "caiwin.net", "/application", "osloader"])?;
     write(&ids, format!("{os}\n{ram}").as_bytes())?;
     bcd(&["/set", &ram, "ramdisksdidevice", &format!("partition={letter}:")])?;
     bcd(&["/set", &ram, "ramdisksdipath", &format!("\\{STAGE_DIR}\\boot.sdi")])?;

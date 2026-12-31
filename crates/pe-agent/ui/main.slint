@@ -5,7 +5,7 @@ export component MainWindow inherits Window {
     in property <string> note;
     callback restart();
 
-    title: "CaiWin";
+    title: "caiwin.net";
     no-frame: true;
     preferred-width: 720px;
     preferred-height: 300px;
@@ -16,6 +16,7 @@ export component MainWindow inherits Window {
         padding: 32px;
         spacing: 18px;
         alignment: center;
+        Text { text: "caiwin.net"; font-size: 14px; font-weight: 700; color: #0b5cad; }
         Text { text: root.error == "" ? "Đang cài Windows" : "Không cài được Windows"; font-size: 26px; font-weight: 700; color: root.error == "" ? #0b5cad : #b42318; }
         if root.error == "": VerticalLayout {
             spacing: 14px;

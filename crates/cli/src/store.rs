@@ -118,7 +118,7 @@ pub fn fetch_windows(w: &Windows, report: Report) -> Step<PathBuf> {
     if !report(&label, 0.0) { return Err(STOPPED.into()); }
     let size = length(&w.url).ok_or(format!("không tải được {}: không có mạng hoặc link không còn", w.name))?;
     let free = caiwin_winsys::volume::free_bytes(&folder.to_string_lossy()).map_err(|e| e.to_string())?;
-    if free < size + (1 << 30) { return Err(format!("ổ chứa caiwin cần trống {} MB để tải {}, hiện còn {} MB", (size >> 20) + 1024, w.name, free >> 20)); }
+    if free < size + (1 << 30) { return Err(format!("ổ chứa caiwin.net cần trống {} MB để tải {}, hiện còn {} MB", (size >> 20) + 1024, w.name, free >> 20)); }
     let part = to.with_extension("dang-tai");
     let get = || -> Step {
         parallel(&[(w.url.clone(), part.clone(), size)], &|done| report(&label, (done as f32 / size as f32).min(0.99)))?;

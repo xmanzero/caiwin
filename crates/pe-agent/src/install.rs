@@ -64,7 +64,7 @@ fn steps(stage: &Stage, progress: Progress, committed: &mut bool) -> Step {
 
     // Mất điện từ đây trở đi thì máy phải tự vào lại WinPE.
     if let Some(entry) = &job.pe_boot_entry {
-        if !has_entry(stage, &bcd, entry) { return Err("ổ khởi động không có mục WinPE của caiwin".into()); }
+        if !has_entry(stage, &bcd, entry) { return Err("ổ khởi động không có mục WinPE của caiwin.net".into()); }
         // Boot manager chỉ dùng mục mặc định khi mục đó có trong displayorder.
         // addfirst: giữ nguyên các hệ điều hành khác của máy.
         exec(stage, "bcdedit.exe", &["/store", &bcd, "/displayorder", entry, "/addfirst"])?;
