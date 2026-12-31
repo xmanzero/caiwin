@@ -404,7 +404,9 @@ Kiểm tra: `test-bitlocker.py sau-format|truoc-xoa|huy|mot-o` (C: và K: mã ho
 - Khoá: ổ có Windows đang chạy, có file khởi động, có caiwin.net, có bộ cài, có thư mục driver, có vùng tạm của lần cài lại chưa chạy, USB nhỏ, đĩa động, Storage Spaces. Không xác định được Windows đang ở ổ nào thì không cho chọn ổ nào. `diskpart clean` cũng tự từ chối ổ hệ thống.
 - UEFI: EFI 260 MB (đủ cho sector 4 KB), MSR 16 MB, Windows. BIOS: phân vùng khởi động 500 MB (active), Windows; ổ trên 2 TB bị từ chối.
 - File khởi động ghi sau cùng, nên ổ làm dở không khởi động được. Phải có `EFI\Boot\bootx64.efi`, vì máy nhận ổ chưa có mục khởi động nào.
-- Xong thì `remove all dismount` cả hai phân vùng: khởi động nhanh (Fast Startup) không còn giữ gì của ổ.
+- Xong thì ghi hết xuống đĩa rồi `remove all dismount`. Phân vùng Windows được ngắt hẳn; phân vùng EFI thì Windows không cho ngắt, có khi còn giữ ký tự ổ. Nút "Tắt máy để tháo ổ" dùng `shutdown /s` nên không vướng khởi động nhanh (Fast Startup).
 - Tên máy để trống thì Windows tự đặt, tránh trùng tên với máy đang dùng trong cùng mạng.
 - Không mang driver của máy này. Laptop Intel bật VMD cần thêm driver RST, nếu không sẽ lỗi khởi động.
 - Lỗi nạp driver không làm hỏng lần cài nhưng phải báo ra.
+
+Kiểm tra (31/12/2026, đúng gói 0.2.0): `test-o-khac-gd.py` (bấm chuột, dừng giữa chừng, cài lại, tắt máy, máy B tới Desktop), `test-reinstall.py` Windows 10 và 11 để chắc kiểu cài cũ không hỏng. Lõi chạy bằng `test-o-khac.py uefi|bios` ở bản build ngay trước đó: từ chối ổ Windows, ổ bộ cài, sai mã ổ; BCD và firmware máy A không đổi. Bung Windows trong máy ảo mất 15 đến 21 phút, chậm hơn trong WinPE, chưa rõ nguyên nhân. Chưa thử: ổ thật, ổ cắm qua USB, thêm driver VMD.
