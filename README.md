@@ -42,7 +42,7 @@ caiwin.net **không** kích hoạt hay bẻ khoá Windows và Office. Bạn cầ
 
 ## Cách dùng
 
-1. Chép cả thư mục chương trình sang ổ **không** bị xoá, ví dụ `D:\caiwin`. Bốn file `caiwin.exe`, `caiwin-cli.exe`, `pe-agent.exe`, `libwim-15.dll` phải nằm cạnh nhau và cùng một bản build.
+1. Tải file `.zip` ở mục [Releases](https://github.com/xmanzero/caiwin/releases/latest), giải nén vào ổ **không** bị xoá, ví dụ `D:\caiwin`. Bốn file `caiwin.exe`, `caiwin-cli.exe`, `pe-agent.exe`, `libwim-15.dll` phải nằm cạnh nhau và cùng một bản build.
 2. Mở `caiwin.exe`. File chưa ký số nên Windows có thể cảnh báo.
 3. Tab **Sao lưu, khôi phục**: chọn dữ liệu cần giữ và nơi lưu.
 4. Tab **Sau khi cài**: chọn phần mềm và tuỳ chỉnh.
