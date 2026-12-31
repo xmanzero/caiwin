@@ -6,6 +6,7 @@ pub fn same_build(exe: &[u8]) -> bool { exe.windows(BUILD.len()).any(|w| w == BU
 
 pub mod catalog;
 pub mod disk;
+pub mod dism;
 pub mod drive;
 pub mod inf;
 pub mod job;

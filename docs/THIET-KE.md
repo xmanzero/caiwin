@@ -394,3 +394,17 @@ Windows mới phát ký tự theo thứ tự nhận ổ, nên máy có hai đĩa
 - File mã khôi phục là chữ thường, ai có file đều mở được ổ.
 
 Kiểm tra: `test-bitlocker.py sau-format|truoc-xoa|huy|mot-o` (C: và K: mã hoá thật, TPM ảo, Secure Boot), `test-bitlocker-gd.py` (bấm chuột trên giao diện). Chưa thử: máy thật, mã hoá thiết bị của Windows Home, ổ lớn giải mã nhiều giờ.
+
+## 23. Cài lên ổ khác để mang đi (31/12/2026)
+
+**Chủ dự án chốt:** hai thẻ ở đầu tab Cài Windows ("Cài lại máy này", "Cài lên ổ khác"), chỉ cài lên **cả ổ**. Cài lên ổ thứ hai rồi để luôn trong máy (hai Windows) làm sau.
+
+- `other.rs`, lệnh `disks`, `plan-disk`, `install-disk`. Làm ngay trong Windows đang chạy: không WinPE, không vùng tạm, không khởi động lại, không sửa BCD và firmware của máy này.
+- Ổ được nhận ra bằng số thứ tự + dung lượng + tên + số sê-ri. Đọc lại ngay trước khi xoá, khác một thứ là dừng. Giao diện không bao giờ tự chọn sẵn ổ.
+- Khoá: ổ có Windows đang chạy, có file khởi động, có caiwin.net, có bộ cài, có thư mục driver, có vùng tạm của lần cài lại chưa chạy, USB nhỏ, đĩa động, Storage Spaces. Không xác định được Windows đang ở ổ nào thì không cho chọn ổ nào. `diskpart clean` cũng tự từ chối ổ hệ thống.
+- UEFI: EFI 260 MB (đủ cho sector 4 KB), MSR 16 MB, Windows. BIOS: phân vùng khởi động 500 MB (active), Windows; ổ trên 2 TB bị từ chối.
+- File khởi động ghi sau cùng, nên ổ làm dở không khởi động được. Phải có `EFI\Boot\bootx64.efi`, vì máy nhận ổ chưa có mục khởi động nào.
+- Xong thì `remove all dismount` cả hai phân vùng: khởi động nhanh (Fast Startup) không còn giữ gì của ổ.
+- Tên máy để trống thì Windows tự đặt, tránh trùng tên với máy đang dùng trong cùng mạng.
+- Không mang driver của máy này. Laptop Intel bật VMD cần thêm driver RST, nếu không sẽ lỗi khởi động.
+- Lỗi nạp driver không làm hỏng lần cài nhưng phải báo ra.

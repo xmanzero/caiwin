@@ -12,6 +12,9 @@
 //!                    ổ dữ liệu đang bật BitLocker: lưu mã khôi phục, hoặc tắt hẳn. Lưu rồi thì thêm
 //!                    --bitlocker-keys FILE vào plan, prepare
 //!       caiwin-cli cancel --stage D
+//!       caiwin-cli disks [--iso F]      các ổ cứng, và ổ nào cài được để mang sang máy khác
+//!       caiwin-cli plan-disk|install-disk --disk ID --iso F --index N [--boot uefi|bios] [--unattend F] [--driver-dir D] [--pick ...]
+//!                    XOÁ CẢ Ổ rồi cài Windows lên đó, không khởi động lại máy này. ID lấy từ lệnh disks
 //!       --pick MA,MA,...   phần mềm, tuỳ chỉnh, ứng dụng rác trong danh-muc.json, làm ngay sau khi cài Windows
 //!                          Office: ltsc2024:Word+Excel+Outlook (không ghi thì cài Word, Excel, PowerPoint)
 //!       caiwin-cli windows [--id MA]    bộ cài Windows tải được; có --id thì tải vào kho và in đường dẫn, dùng cho --iso
@@ -24,7 +27,7 @@
 //!       caiwin-cli sau-cai   (chạy từ ProgramData\CaiWin, trong Windows mới)
 //!       caiwin-cli version
 //!       caiwin-cli finish   (chạy từ ProgramData\CaiWin, trong Windows mới)
-use caiwin_setup::{after, backup, bitlocker, prepare, store};
+use caiwin_setup::{after, backup, bitlocker, other, prepare, store};
 use std::{cell::RefCell, collections::HashMap, process::ExitCode};
 
 fn run() -> Result<(), String> {
@@ -44,6 +47,16 @@ fn run() -> Result<(), String> {
             let last = RefCell::new(String::new());
             p.execute(&|step, _| { if *last.borrow() != step { println!("{step}"); step.clone_into(&mut last.borrow_mut()); } true })
                 .map(|l| println!("SAN SANG: khởi động lại để cài. Huỷ: caiwin-cli cancel --stage {l}")) }
+        "disks" => other::disks(&opt).map(|all| for d in all {
+            println!("{}  {:.1} GB  {}\n    {}\n    --disk \"{}\"", d.disk.model, d.disk.size as f64 / 1e9, d.contents(), d.locked.as_deref().unwrap_or("dùng được"), d.disk.id());
+        }),
+        "plan-disk" => other::Plan::new(&opt).map(|p| println!("{p}")),
+        "install-disk" => { let p = other::Plan::new(&opt)?; println!("{p}");
+            let last = RefCell::new(String::new());
+            let notes = p.execute(&|step, _| { if *last.borrow() != step { println!("{step}"); step.clone_into(&mut last.borrow_mut()); } true })?;
+            for n in notes { println!("CHÚ Ý: {n}"); }
+            println!("XONG: tắt máy, tháo ổ, lắp sang máy khác");
+            Ok(()) }
         "drives" => prepare::drives(&opt).map(|all| for d in all {
             println!("{}:  trống {:.1} GB  {}", d.letter, d.free as f64 / (1u64 << 30) as f64, d.problem(0).unwrap_or("dùng được".into()));
         }),
@@ -104,7 +117,7 @@ fn run() -> Result<(), String> {
         "version" => { println!("caiwin.net {} {}", env!("CARGO_PKG_VERSION"), caiwin_core::BUILD); Ok(()) }
         "finish" => prepare::finish(),
         "cancel" => prepare::cancel(&opt).map(|m| println!("{m}")),
-        _ => Err("lệnh phải là info, drives, list, plan, prepare, cancel, backup, restore, download, apply, sau-cai hoặc finish".into()),
+        _ => Err("lệnh phải là info, drives, disks, plan-disk, install-disk, list, plan, prepare, cancel, backup, restore, download, apply, sau-cai hoặc finish".into()),
     }
 }
 

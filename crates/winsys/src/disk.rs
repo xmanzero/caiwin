@@ -67,20 +67,77 @@ pub fn partitions() -> Vec<Partition> {
     (0..64).filter_map(|n| read_disk(n).ok()).flatten().collect()
 }
 
+/// STORAGE_DEVICE_DESCRIPTOR của đĩa. BusType ở byte 28, RemovableMedia ở byte 10.
+fn descriptor(number: u32) -> io::Result<Vec<u8>> {
+    let disk = open_device(&format!(r"\\.\PhysicalDrive{number}"))?;
+    // PropertyId = StorageDeviceProperty (0), QueryType = PropertyStandardQuery (0).
+    let (ask, mut out, mut got) = ([0u32; 3], [0u32; 256], 0);
+    let ok = unsafe { DeviceIoControl(disk.as_raw_handle(), IOCTL_STORAGE_QUERY_PROPERTY, ask.as_ptr().cast(), 12, out.as_mut_ptr().cast(), 1024, &mut got, null_mut()) };
+    if ok == 0 || got < 32 { return Err(io::Error::last_os_error()); }
+    let mut bytes: Vec<u8> = out.iter().flat_map(|w| w.to_ne_bytes()).collect();
+    bytes.truncate((got as usize).min(1024));
+    Ok(bytes)
+}
+
+fn external(d: &[u8]) -> bool {
+    const FIREWIRE: u8 = 4;
+    const USB: u8 = 7;
+    const SD: u8 = 12;
+    matches!(d[28], FIREWIRE | USB | SD)
+}
+
 /// Đĩa cắm ngoài (USB, FireWire, thẻ SD). Không đọc được thì coi là cắm ngoài cho an toàn.
-pub fn is_external(number: u32) -> bool {
-    let read = || -> io::Result<i32> {
-        let disk = open_device(&format!(r"\\.\PhysicalDrive{number}"))?;
-        // PropertyId = StorageDeviceProperty (0), QueryType = PropertyStandardQuery (0).
-        let (ask, mut out, mut got) = ([0u32; 3], [0u32; 256], 0);
-        let ok = unsafe { DeviceIoControl(disk.as_raw_handle(), IOCTL_STORAGE_QUERY_PROPERTY, ask.as_ptr().cast(), 12, out.as_mut_ptr().cast(), 1024, &mut got, null_mut()) };
-        // STORAGE_DEVICE_DESCRIPTOR: BusType nằm ở byte 28.
-        if ok == 0 || got < 32 { Err(io::Error::last_os_error()) } else { Ok(out[7] as i32) }
+pub fn is_external(number: u32) -> bool { descriptor(number).map_or(true, |d| external(&d)) }
+
+/// Một ổ cứng vật lý, kể cả ổ mới chưa chia phân vùng.
+#[derive(Debug, Clone)]
+pub struct Disk {
+    pub number: u32, pub size: u64, pub model: String, pub serial: String,
+    pub external: bool,
+    /// USB nhỏ, thẻ nhớ.
+    pub removable: bool,
+    /// Đĩa động hoặc Storage Spaces: một ổ logic có thể trải trên nhiều đĩa.
+    pub dynamic: bool,
+}
+
+impl Disk {
+    /// Để chắc chắn vẫn là ổ người dùng đã chọn: số thứ tự đổi được khi cắm rút ổ.
+    pub fn id(&self) -> String { format!("{}|{}|{}|{}", self.number, self.size, self.model, self.serial) }
+}
+
+pub fn disks() -> Vec<Disk> {
+    (0..64).filter_map(|number| {
+        let d = descriptor(number).ok()?;
+        // DISK_GEOMETRY_EX: DiskSize nằm ở byte 24. Đầu đọc thẻ trống thì lệnh này lỗi.
+        let size = query(&open_device(&format!(r"\\.\PhysicalDrive{number}")).ok()?, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, 1024).ok()?[3];
+        let text = |at: usize| {
+            let from = u32::from_ne_bytes([d[at], d[at + 1], d[at + 2], d[at + 3]]) as usize;
+            if from == 0 { return String::new(); }
+            let raw: Vec<u8> = d.iter().skip(from).copied().take_while(|&b| b != 0).collect();
+            String::from_utf8_lossy(&raw).split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let model = [text(12), text(16)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
+        Some(Disk { number, size, model, serial: text(24), external: external(&d), removable: d[10] != 0, dynamic: is_dynamic(number) })
+    }).collect()
+}
+
+/// Không đọc được bảng phân vùng thì coi là đĩa động, để không ai xoá nhầm.
+fn is_dynamic(number: u32) -> bool {
+    const TYPES: [&str; 3] = ["5808c8aa-7e8f-42e0-85d2-e1e90434cfb3", "af9b60a0-1431-4f62-bc68-3311714a69ad", "e75caf8f-f680-4cee-afa3-b001e56efc2d"];
+    let read = || -> io::Result<bool> {
+        let buf = layout(number)?;
+        // An toàn: như read_disk.
+        unsafe {
+            let l = buf.as_ptr().cast::<DRIVE_LAYOUT_INFORMATION_EX>();
+            let all = std::slice::from_raw_parts((&raw const (*l).PartitionEntry).cast::<PARTITION_INFORMATION_EX>(), (*l).PartitionCount as usize);
+            Ok(all.iter().any(|p| match p.PartitionStyle {
+                PARTITION_STYLE_GPT => TYPES.contains(&guid(&p.Anonymous.Gpt.PartitionType).as_str()),
+                PARTITION_STYLE_MBR => p.Anonymous.Mbr.PartitionType == 0x42,
+                _ => false,
+            }))
+        }
     };
-    const FIREWIRE: i32 = 4;
-    const USB: i32 = 7;
-    const SD: i32 = 12;
-    read().map_or(true, |bus| matches!(bus, FIREWIRE | USB | SD))
+    read().unwrap_or(true)
 }
 
 /// Phân vùng mã hoá BitLocker, kể cả đang mở khoá: đọc thẳng từ đĩa nên thấy dữ liệu thô. Cần quyền quản trị.

@@ -38,6 +38,7 @@ fn choice(ui: &MainWindow) -> Choice {
     Choice {
         iso: s.get_iso().into(), edition: s.get_edition_ids().row_data(s.get_edition() as usize).unwrap_or(1) as u32, target: s.get_target().into(), stage: s.get_stage().into(), keep: s.get_keep(),
         drivers: s.get_drivers().into(), driver_dir: s.get_driver_dir().into(), keys: s.get_keys().into(),
+        other: s.get_other(), disk: s.get_disk().into(), bios: s.get_bios(),
         pc: s.get_pc().into(), user: s.get_user().into(), password: s.get_password().into(), no_encrypt: s.get_no_encrypt(), pick: pick.join(","), copy, copy_to: s.get_copy_to().into(), auto_copy: s.get_auto_copy(),
     }
 }
@@ -78,7 +79,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let Some(ui) = weak.upgrade() else { return };
         stop.store(false, Ordering::Relaxed);
         let s = ui.global::<S>();
-        s.set_run_title("Đang chuẩn bị, chưa xoá gì".into());
+        s.set_run_title(if s.get_other() { format!("Đang cài lên {}", s.get_disk_name()) } else { "Đang chuẩn bị, chưa xoá gì".into() }.into());
         s.set_step("Đang kiểm tra lần cuối".into());
         s.set_ratio(0.0);
         s.set_dialog("run".into());
@@ -159,9 +160,10 @@ fn main() -> Result<(), slint::PlatformError> {
     }});
     s.on_stop({ let (weak, stop) = (ui.as_weak(), stop.clone()); move || {
         stop.store(true, Ordering::Relaxed);
-        if let Some(ui) = weak.upgrade() { ui.global::<S>().set_step("Đang dừng và trả lại như cũ".into()); }
+        if let Some(ui) = weak.upgrade() { let s = ui.global::<S>(); s.set_step(if s.get_other() { "Đang dừng" } else { "Đang dừng và trả lại như cũ" }.into()); }
     }});
     s.on_reboot({ let send = send.clone(); move || { let _ = send.send(Task::Reboot); } });
+    s.on_power_off({ let send = send.clone(); move || { let _ = send.send(Task::PowerOff); } });
     s.on_cancel({ let send = send.clone(); move || { let _ = send.send(Task::Cancel); } });
     // Đóng cửa sổ giữa lúc chép: dừng rồi chờ dọn xong, để không bỏ lại ổ cài đặt dở dang.
     ui.window().on_close_requested({ let stop = stop.clone(); move || { stop.store(true, Ordering::Relaxed); slint::CloseRequestResponse::HideWindow } });
@@ -169,6 +171,8 @@ fn main() -> Result<(), slint::PlatformError> {
     if let Some(f) = std::env::args().nth(1) { s.set_iso(f.into()); }
     // Để thử giao diện tự động: hộp chọn thư mục của Windows không bấm bằng kịch bản được.
     if let Ok(dir) = std::env::var("CAIWIN_SAOLUU") { s.set_copy_to(dir.into()); s.set_auto_copy(true); }
+    // Chỉ để thử giao diện: giá trị là mã ổ do "caiwin-cli disks" in ra.
+    if let Ok(disk) = std::env::var("CAIWIN_KHAC") { s.set_other(true); s.set_disk(disk.into()); }
     s.set_busy(true);
     let _ = send.send(Task::Machine(choice(&ui)));
     if let Ok(dir) = std::env::var("CAIWIN_ANH") { capture(&ui, dir); }

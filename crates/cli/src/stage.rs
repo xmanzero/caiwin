@@ -14,7 +14,7 @@ struct Mark { target: PartitionRef, stage: TempStage }
 
 pub struct Created { pub letter: char, pub target: Partition, pub stage: TempStage }
 
-fn diskpart(lines: &[String]) -> Step {
+pub fn diskpart(lines: &[String]) -> Step {
     let script = std::env::temp_dir().join(format!("caiwin-{}.txt", std::process::id()));
     fs::write(&script, lines.join("\r\n") + "\r\n").map_err(|e| format!("ghi kịch bản diskpart: {e}"))?;
     let out = crate::hidden("diskpart.exe").arg("/s").arg(&script).output();
@@ -27,7 +27,7 @@ fn diskpart(lines: &[String]) -> Step {
 }
 
 /// Volume của phân vùng hiện ra sau một lúc.
-fn volume_of(p: &Partition) -> Step<String> {
+pub fn volume_of(p: &Partition) -> Step<String> {
     for _ in 0..40 {
         if let Some(v) = volume::find(p) { return Ok(v); }
         sleep(Duration::from_millis(250));
@@ -35,7 +35,7 @@ fn volume_of(p: &Partition) -> Step<String> {
     Err("Windows không thấy volume của phân vùng".into())
 }
 
-fn letter_of(p: &Partition) -> Step<char> {
+pub fn letter_of(p: &Partition) -> Step<char> {
     volume::ensure_letter(&volume_of(p)?).map_err(|e| e.to_string())?.chars().next().ok_or("không gắn được ký tự ổ".into())
 }
 

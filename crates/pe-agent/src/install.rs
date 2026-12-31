@@ -1,6 +1,6 @@
 //! Quy trình cài trong WinPE. Mọi bước chạy lại được từ đầu sau khi mất điện.
 use crate::stage::Stage;
-use caiwin_core::{disk::{Partition, PartitionRef, locate}, job::{AFTER_DIR, Job, Phase}};
+use caiwin_core::{dism::{last_percent, package_ratio}, disk::{Partition, PartitionRef, locate}, job::{AFTER_DIR, Job, Phase}};
 use caiwin_winsys::{disk, machine, volume};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Read, os::windows::process::CommandExt, path::Path, process::{Command, Stdio}, time::{Duration, Instant}};
@@ -231,19 +231,6 @@ fn add_drivers(stage: &Stage, set: &str, root: &str, progress: Progress) {
     stage.log(&match result { Ok(()) => format!("driver-ok {set}"), Err(e) => format!("driver-loi {set}: {e}") });
 }
 
-/// DISM in `Installing 3 of 31 - ...` cho từng gói driver.
-fn package_ratio(text: &str) -> Option<f32> {
-    let mut words = text[text.rfind("Installing ")?..].split_whitespace().skip(1);
-    let (n, _, all) = (words.next()?.parse::<f32>().ok()?, words.next()?, words.next()?.parse::<f32>().ok()?);
-    (all > 0.0).then(|| n / all)
-}
-
-/// Lấy số phần trăm cuối cùng DISM in ra, ví dụ `[==  42.0%  ]`.
-fn last_percent(text: &str) -> Option<f32> {
-    let head = &text[..text.rfind('%')?];
-    head[head.rfind(|c: char| !c.is_ascii_digit() && c != '.').map_or(0, |i| i + 1)..].parse().ok()
-}
-
 fn apply(stage: &Stage, image: &Path, index: u32, root: &str, progress: Progress) -> Step {
     dism(stage, "apply", "Đang cài Windows", &["/Apply-Image", &format!("/ImageFile:{}", image.display()), &format!("/Index:{index}"), &format!("/ApplyDir:{root}")],
         |t| last_percent(t).map(|p| p / 100.0), progress)
@@ -271,11 +258,6 @@ fn dism(stage: &Stage, tag: &str, label: &str, args: &[&str], ratio: fn(&str) ->
 
 #[cfg(test)]
 mod tests {
-    use super::{last_percent, package_ratio};
-    #[test] fn doc_tien_do_driver() {
-        assert_eq!(package_ratio("Found 4 driver package(s) to install.\r\nInstalling 1 of 4 - D:\\a.inf: ok\r\nInstalling 2 of 4 - D:"), Some(0.5));
-        assert_eq!(package_ratio("Installing 2 o"), None);
-    }
     #[test] fn cat_va_tra_file_khoi_dong() {
         use super::{copy_plain, keep_boot};
         use std::fs;
@@ -293,10 +275,5 @@ mod tests {
         fs::remove_dir_all(&root).unwrap(); fs::remove_dir_all(&kept).unwrap(); fs::create_dir_all(&root).unwrap();
         assert!(keep_boot(&root, &kept).is_err());
         fs::remove_dir_all(&d).unwrap();
-    }
-    #[test] fn doc_phan_tram_dism() {
-        assert_eq!(last_percent("[=   2.0%  ]\r[== 42.5%   "), Some(42.5));
-        assert_eq!(last_percent("Deployment Image"), None);
-        assert_eq!(last_percent("[100.0%]"), Some(100.0));
     }
 }

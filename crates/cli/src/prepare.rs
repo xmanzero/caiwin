@@ -12,7 +12,7 @@ const WINPESHL: &str = "[LaunchApps]\r\n%SYSTEMROOT%\\System32\\wpeinit.exe\r\n%
 const SPARE: u64 = 1 << 30;
 
 pub type Opt = HashMap<String, String>;
-const STOPPED: &str = "đã dừng theo yêu cầu";
+pub(crate) const STOPPED: &str = "đã dừng theo yêu cầu";
 
 type Step<T = ()> = Result<T, String>;
 
@@ -37,7 +37,7 @@ pub struct Plan {
 }
 
 /// --pick: các mã trong danh mục, cách nhau bằng dấu phẩy.
-fn picked(opt: &Opt) -> Step<Catalog> {
+pub(crate) fn picked(opt: &Opt) -> Step<Catalog> {
     let mut c = picked_items(opt)?;
     if let Some(dir) = opt.get("restore") {
         // Tab 1 đã nạp lại mọi driver thì không nạp lần nữa.
@@ -59,16 +59,16 @@ fn letter(opt: &Opt, key: &str) -> Step<char> {
     }
 }
 
-fn file(opt: &Opt, key: &str) -> Step<PathBuf> {
+pub(crate) fn file(opt: &Opt, key: &str) -> Step<PathBuf> {
     let p = PathBuf::from(opt.get(key).ok_or(format!("thiếu --{key}"))?);
     if p.is_file() { Ok(p) } else { Err(format!("không thấy file {}", p.display())) }
 }
 
 /// Nguồn cài: ISO đang gắn, hoặc các file đã tách sẵn.
-struct Source { image: PathBuf, boot: Boot, _iso: Option<Iso> }
+pub(crate) struct Source { pub image: PathBuf, boot: Boot, _iso: Option<Iso> }
 
 /// Phần khởi động của bộ cài.
-enum Boot {
+pub(crate) enum Boot {
     Files { pe: PathBuf, sdi: PathBuf, sxs: Option<PathBuf> },
     /// File .esd của Microsoft: mọi thứ nằm chung. pe, media: số thứ tự image.
     Inside { pe: u32, media: u32 },
@@ -77,7 +77,7 @@ enum Boot {
 const INSIDE_BOOT: u64 = 900 << 20;
 
 impl Source {
-    fn new(opt: &Opt) -> Step<Self> {
+    pub fn new(opt: &Opt) -> Step<Self> {
         if !opt.contains_key("iso") { return Ok(Self { image: file(opt, "image")?, boot: Boot::Files { pe: file(opt, "pe")?, sdi: file(opt, "sdi")?, sxs: None }, _iso: None }); }
         let path = file(opt, "iso")?;
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("esd")) {
@@ -111,14 +111,31 @@ impl Source {
         }
         Ok(())
     }
+
+    /// Đặt phần mềm và các mục đã chọn cho Windows mới vào `dir`. Trả về false nếu không chọn gì.
+    pub fn after_to(&self, chosen: &Catalog, dir: &Path, report: Report) -> Step<bool> {
+        remove(&dir.join(CHOSEN_FILE))?;
+        if chosen.is_empty() { return Ok(false); }
+        let inside = dir.join("sxs-tam");
+        let sxs = match &self.boot {
+            Boot::Files { sxs, .. } => sxs.clone(),
+            Boot::Inside { media, .. } => {
+                drivers::clean(&inside)?;
+                if chosen.apps.iter().any(|a| a.install == Install::Netfx3) { fs::create_dir_all(&inside).map_err(|e| e.to_string())?; Wim::open(&self.image)?.extract(*media, "\\sources\\sxs", &inside)?; }
+                Some(inside.join("sxs"))
+            }
+        };
+        store::copy(chosen, &dir.join(PAYLOAD_DIR), sxs.as_deref(), report)?;
+        drivers::clean(&inside)?;
+        copy(&bundled("caiwin.exe")?, &dir.join("caiwin.exe"))?;
+        write(&dir.join(CHOSEN_FILE), &serde_json::to_vec_pretty(chosen).map_err(|e| e.to_string())?)?;
+        Ok(true)
+    }
 }
 
 /// Windows 11 24H2 trở đi không khởi động được trên CPU không có SSE4.2.
 fn cpu_problem(build: &str, sse42: bool) -> Option<String> {
     (!sse42 && build.parse::<u32>().is_ok_and(|b| b >= 26100)).then(|| "CPU máy này quá cũ (không có SSE4.2), bản Windows này cài xong sẽ không khởi động được. Hãy chọn Windows 10".into())
-}
-
-impl Source {
 }
 
 pub use caiwin_image::wim::ImageInfo;
@@ -143,7 +160,7 @@ pub fn packages(opt: &Opt, index: u32) -> Step<Vec<String>> {
 pub type Report<'a> = &'a dyn Fn(&str, f32) -> bool;
 
 /// File đi kèm, nằm cạnh chương trình.
-fn bundled(name: &str) -> Step<PathBuf> {
+pub(crate) fn bundled(name: &str) -> Step<PathBuf> {
     let p = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name(name);
     if !p.is_file() { return Err(format!("thiếu {name} cạnh chương trình")); }
     // WinPE chạy pe-agent của bản khác thì không đọc được kế hoạch, và chỉ báo lỗi sau khi máy đã khởi động lại.
@@ -153,7 +170,7 @@ fn bundled(name: &str) -> Step<PathBuf> {
     Ok(p)
 }
 
-fn partition_of(all: &[Partition], letter: char) -> Step<Partition> {
+pub(crate) fn partition_of(all: &[Partition], letter: char) -> Step<Partition> {
     let v = volume::from_letter(letter).map_err(|e| format!("ổ {letter}: {e}"))?;
     all.iter().find(|p| volume::is_on(&v, p)).cloned().ok_or(format!("ổ {letter}: không nằm trọn trên một phân vùng thường"))
 }
@@ -333,21 +350,7 @@ impl Plan {
         copy(&bundled("libwim-15.dll")?, &dir.join("libwim-15.dll"))?;
 
         let mut carry = Vec::new();
-        remove(&dir.join(CHOSEN_FILE))?;
-        if !self.chosen.is_empty() {
-            let inside = dir.join("sxs-tam");
-            let sxs = match &self.source.boot {
-                Boot::Files { sxs, .. } => sxs.clone(),
-                Boot::Inside { media, .. } => {
-                    drivers::clean(&inside)?;
-                    if self.chosen.apps.iter().any(|a| a.install == Install::Netfx3) { fs::create_dir_all(&inside).map_err(|e| e.to_string())?; Wim::open(&self.source.image)?.extract(*media, "\\sources\\sxs", &inside)?; }
-                    Some(inside.join("sxs"))
-                }
-            };
-            store::copy(&self.chosen, &dir.join(PAYLOAD_DIR), sxs.as_deref(), report)?;
-            drivers::clean(&inside)?;
-            copy(&bundled("caiwin.exe")?, &dir.join("caiwin.exe"))?;
-            write(&dir.join(CHOSEN_FILE), &serde_json::to_vec_pretty(&self.chosen).map_err(|e| e.to_string())?)?;
+        if self.source.after_to(&self.chosen, &dir, report)? {
             carry = ["caiwin.exe", CHOSEN_FILE, PAYLOAD_DIR].map(String::from).to_vec();
         }
 
@@ -517,7 +520,7 @@ pub fn remove(p: &Path) -> Step {
     }
 }
 
-fn write(p: &Path, data: &[u8]) -> Step {
+pub(crate) fn write(p: &Path, data: &[u8]) -> Step {
     File::create(p).and_then(|mut f| { f.write_all(data)?; f.sync_all() }).map_err(|e| format!("ghi {}: {e}", p.display()))
 }
 
@@ -546,7 +549,7 @@ fn copy_with(from: &Path, to: &Path, report: &dyn Fn(f32) -> bool) -> Step<Strin
 
 fn bcd(args: &[&str]) -> Step<String> { run("bcdedit.exe", args) }
 
-fn run(program: &str, args: &[&str]) -> Step<String> {
+pub(crate) fn run(program: &str, args: &[&str]) -> Step<String> {
     let out = crate::hidden(program).args(args).output().map_err(|e| format!("{program}: {e}"))?;
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     if out.status.success() { Ok(text) } else { Err(format!("{program} {args:?}: {}", text.trim())) }

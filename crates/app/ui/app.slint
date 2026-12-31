@@ -33,7 +33,53 @@ component Part inherits Rectangle {
 
 export struct DriveRow { letter: string, detail: string, reason: string }
 export struct PartRow { letter: string, name: string, info: string, weight: float, target: bool }
-export struct DiskRow { title: string, parts: [PartRow] }
+// id, name, reason: dùng khi cài lên cả ổ. reason khác rỗng thì không chọn được.
+export struct DiskRow { title: string, parts: [PartRow], id: string, name: string, reason: string }
+
+component Mode inherits Rectangle {
+    in property <string> name;
+    in property <string> detail;
+    in property <bool> on;
+    callback clicked();
+    horizontal-stretch: 1; preferred-width: 0px; height: 64px; border-radius: 8px;
+    background: root.on ? C.tint : hit.has-hover ? #f8fafd : C.card; border-width: root.on ? 2px : 1px; border-color: root.on ? C.blue : C.line;
+    Rectangle { x: 16px; width: 18px; height: 18px; border-radius: 9px; border-width: 1.5px; border-color: root.on ? C.blue : #7b8a9c; background: C.card;
+        if root.on: Rectangle { width: 9px; height: 9px; border-radius: 4.5px; background: C.blue; } }
+    VerticalLayout {
+        padding-left: 46px; padding-right: 12px; alignment: center; spacing: 2px;
+        Text { text: root.name; font-size: 15px; font-weight: 700; color: root.on ? C.blue : C.ink; overflow: elide; }
+        Text { text: root.detail; font-size: 12px; color: C.soft; overflow: elide; }
+    }
+    hit := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Modes inherits HorizontalLayout {
+    spacing: 14px;
+    Mode { name: "Cài lại máy này"; detail: "Xoá Windows cũ, cài mới vào chỗ đó"; on: !S.other; clicked => { S.other = false; if (S.pc == "") { S.pc = S.this-pc; } S.changed(); } }
+    Mode { name: "Cài lên ổ khác"; detail: "Để lắp sang máy khác. Máy này vẫn dùng bình thường"; on: S.other; clicked => { S.other = true; if (S.pc == S.this-pc) { S.pc = ""; } S.changed(); } }
+}
+
+component WholeDisk inherits Rectangle {
+    in property <DiskRow> disk;
+    in property <bool> on;
+    callback clicked();
+    border-radius: 6px; border-width: root.on ? 2px : 1px; border-color: root.on ? C.red : C.line; background: root.on ? #fff8f7 : hit.has-hover && root.disk.reason == "" ? #f8fafd : C.card;
+    opacity: root.disk.reason == "" ? 1 : 0.6;
+    VerticalLayout {
+        padding: 10px; spacing: 5px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: root.disk.name; font-size: 14px; font-weight: 700; color: root.on ? C.red : C.ink; overflow: elide; horizontal-stretch: 1; }
+            Text { text: root.on ? "Cả ổ sẽ bị xoá" : root.disk.title; font-size: 12px; font-weight: root.on ? 700 : 400; color: root.on ? C.red : C.soft; vertical-alignment: center; horizontal-stretch: 0; }
+        }
+        if root.disk.parts.length > 0: HorizontalLayout {
+            spacing: 3px;
+            for p in root.disk.parts: Part { height: 42px; name: p.name; info: p.info; horizontal-stretch: p.weight; preferred-width: 0px; min-width: 62px; tone: root.on ? #fbe3e0 : #dfe7f0; text-color: root.on ? C.red : C.ink; }
+        }
+        if root.disk.reason != "": Text { text: "Không chọn được: " + root.disk.reason; font-size: 12px; color: C.amber; wrap: word-wrap; }
+    }
+    hit := TouchArea { enabled: root.disk.reason == ""; mouse-cursor: root.disk.reason == "" ? pointer : default; clicked => { root.clicked(); } }
+}
 
 component Install inherits HorizontalLayout {
     spacing: 14px;
@@ -93,7 +139,11 @@ component Install inherits HorizontalLayout {
                 }
             }
         }
-        Card {
+        if S.other: Card {
+            title: "2. Ổ cứng nhận Windows"; hint: "Cả ổ được chọn sẽ bị xoá.";
+            for d in S.disks: WholeDisk { disk: d; on: d.id != "" && d.id == S.disk; clicked => { S.disk = d.id; S.disk-name = d.name; S.changed(); } }
+        }
+        if !S.other: Card {
             title: "2. Ổ cài Windows"; hint: "Bấm vào ổ muốn cài. Ổ được chọn sẽ bị xoá.";
             for d in S.disks: VerticalLayout {
                 spacing: 4px;
@@ -109,7 +159,7 @@ component Install inherits HorizontalLayout {
                 }
             }
         }
-        if S.secret.length > 0: Card {
+        if !S.other && S.secret.length > 0: Card {
             title: "Ổ dữ liệu có BitLocker";
             Text { text: "Xoá ổ " + S.target + ": xong, các ổ này sẽ bị khoá. Lưu mã khôi phục để mở lại, hoặc tắt BitLocker trước (có thể mất hàng giờ)."; font-size: 13px; color: C.ink; wrap: word-wrap; }
             for d in S.secret: HorizontalLayout {
@@ -124,7 +174,7 @@ component Install inherits HorizontalLayout {
                 Text { text: S.keys == "" ? "Chưa lưu" : "Đã lưu: " + S.keys; font-size: 12px; color: S.keys == "" ? C.amber : C.soft; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
             }
         }
-        Card {
+        if !S.other: Card {
             title: "3. Nơi chứa file cài"; hint: S.need == "" ? "" : "Cần khoảng " + S.need;
             for d in S.drives: Pick { round: true; text: "Ổ " + d.letter + ":"; detail: d.detail; reason: d.reason; on: S.stage == d.letter && d.reason == ""; clicked => { S.stage = d.letter; S.changed(); } }
             Pick { round: true; text: "Tạo ổ cài đặt"; detail: "Lấy một phần ổ " + S.target + ":. Dùng khi máy chỉ có ổ C:, hoặc muốn có ổ riêng chứa bộ cài."; on: S.stage == "new"; clicked => { S.stage = "new"; S.changed(); } }
@@ -136,7 +186,22 @@ component Install inherits HorizontalLayout {
     }
     VerticalLayout {
         spacing: 12px; horizontal-stretch: 2; preferred-width: 0px; min-width: 340px; alignment: start;
-        Card {
+        if S.other: Card {
+            title: "3. Máy sẽ lắp ổ này";
+            Pick { round: true; text: "Máy thường (UEFI)"; detail: "Hầu hết máy từ khoảng năm 2013 tới nay."; on: !S.bios; clicked => { S.bios = false; S.changed(); } }
+            Pick { round: true; text: "Máy đời cũ (BIOS, Legacy)"; detail: "Chỉ chọn khi máy không có UEFI. Nên cài Windows 10."; on: S.bios; clicked => { S.bios = true; S.changed(); } }
+        }
+        if S.other: Card {
+            title: "4. Driver của máy nhận ổ";
+            Text { text: "Không nạp driver của máy này, vì máy kia khác phần cứng. Windows tự tìm driver khi máy kia có mạng."; font-size: 13px; color: C.ink; wrap: word-wrap; }
+            Text { text: "Laptop Intel đời 11 trở lên đang bật VMD: phải thêm driver Intel RST của máy đó, không thì không khởi động được."; font-size: 12px; color: C.amber; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: 8px;
+                Btn { text: S.driver-dir == "" ? "Thêm driver từ thư mục" : "Bỏ thư mục"; clicked => { S.pick-drivers(); } }
+                Text { text: S.driver-dir; font-size: 12px; color: C.soft; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            }
+        }
+        if !S.other: Card {
             title: "4. Driver của máy này";
             Pick { round: true; text: "Nạp lại tất cả"; detail: S.driver-size + ". Cài xong là đủ driver."; on: S.drivers == "all"; clicked => { S.drivers = "all"; S.changed(); } }
             Pick { round: true; text: "Chỉ driver ổ cứng"; detail: "Windows sạch, vẫn an toàn với máy có VMD."; on: S.drivers == "storage"; clicked => { S.drivers = "storage"; S.changed(); } }
@@ -151,7 +216,7 @@ component Install inherits HorizontalLayout {
             title: "5. Thiết lập Windows mới";
             HorizontalLayout {
                 spacing: 10px;
-                Field { label: "Tên máy"; value <=> S.pc; }
+                Field { label: "Tên máy"; value <=> S.pc; placeholder: S.other ? "Windows tự đặt" : ""; }
                 Field { label: "Tài khoản"; value <=> S.user; }
             }
             Field { label: "Mật khẩu"; value <=> S.password; placeholder: "Để trống nếu không cần"; }
@@ -193,7 +258,7 @@ component Backup inherits HorizontalLayout {
         }
         Card {
             title: "Khi cài lại Windows";
-            Pick { text: "Sao lưu trước, rồi tự khôi phục vào Windows mới"; detail: "Sao lưu lỗi thì dừng lại, chưa xoá gì."; on: S.auto-copy; clicked => { S.auto-copy = !S.auto-copy; S.changed(); } }
+            Pick { text: "Sao lưu trước, rồi tự khôi phục vào Windows mới"; detail: S.other ? "Không áp dụng khi cài lên ổ khác." : "Sao lưu lỗi thì dừng lại, chưa xoá gì."; on: S.auto-copy; clicked => { S.auto-copy = !S.auto-copy; S.changed(); } }
         }
         Card {
             title: "Driver"; hint: "Chỉ cần khi muốn giữ bản riêng";
@@ -270,6 +335,9 @@ export global S {
     in-out property <[int]> edition-ids;
     in-out property <[Item]> windows; callback get-windows(string);
     in-out property <[DiskRow]> disks;
+    // Cài lên ổ khác để mang đi: xoá cả ổ, không đụng tới máy này.
+    in-out property <bool> other; in-out property <string> disk; in-out property <string> disk-name; in-out property <bool> bios;
+    in-out property <string> this-pc; callback power-off();
     in-out property <string> target: "C";
     in-out property <[DriveRow]> drives;
     in-out property <string> stage;
@@ -307,7 +375,7 @@ export global S {
     in-out property <string> summary;
     in-out property <string> warning;
     in-out property <bool> busy;
-    // "", confirm, run, ready, error
+    // "", confirm, run, ready, done, error, info
     in-out property <string> dialog;
     in-out property <string> step; in-out property <float> ratio; in-out property <string> message; in-out property <string> title;
     callback pick-iso(); callback pick-drivers(); callback changed();
@@ -322,12 +390,12 @@ component Dialog inherits Rectangle {
         width: 560px; height: body.preferred-height; background: C.card; border-radius: 10px;
         body := VerticalLayout {
             padding: 24px; spacing: 14px;
-            Text { text: S.dialog == "confirm" ? "Xoá ổ " + S.target + ": và cài lại Windows?" : S.dialog == "run" ? S.run-title : S.dialog == "ready" ? "Đã sẵn sàng cài" : S.title; font-size: 20px; font-weight: 700; color: S.dialog == "confirm" || S.dialog == "error" ? C.red : C.blue; }
+            Text { text: S.dialog == "confirm" ? (S.other ? "Xoá toàn bộ ổ " + S.disk-name + "?" : "Xoá ổ " + S.target + ": và cài lại Windows?") : S.dialog == "run" ? S.run-title : S.dialog == "ready" ? "Đã sẵn sàng cài" : S.title; font-size: 20px; font-weight: 700; color: S.dialog == "confirm" || S.dialog == "error" ? C.red : C.blue; wrap: word-wrap; }
             if S.dialog == "confirm": VerticalLayout {
                 spacing: 12px;
                 Text { text: S.summary; font-size: 14px; color: C.ink; wrap: word-wrap; }
                 if S.warning != "": Text { text: S.warning; font-size: 14px; color: C.amber; wrap: word-wrap; }
-                Pick { text: "Tôi đã sao lưu những gì cần giữ trên ổ " + S.target + ":"; on: root.agreed; clicked => { root.agreed = !root.agreed; } }
+                Pick { text: S.other ? "Tôi đã kiểm tra, ổ này không còn gì cần giữ" : "Tôi đã sao lưu những gì cần giữ trên ổ " + S.target + ":"; on: root.agreed; clicked => { root.agreed = !root.agreed; } }
             }
             if S.dialog == "run": VerticalLayout {
                 spacing: 12px;
@@ -335,15 +403,17 @@ component Dialog inherits Rectangle {
                 Rectangle { height: 10px; border-radius: 5px; background: C.line; clip: true;
                     Rectangle { x: 0; width: parent.width * clamp(S.ratio, 0, 1); background: C.blue; } }
             }
-            if S.dialog == "ready" || S.dialog == "error" || S.dialog == "info": Text { text: S.message; font-size: 14px; color: C.ink; wrap: word-wrap; }
+            if S.dialog == "ready" || S.dialog == "done" || S.dialog == "error" || S.dialog == "info": Text { text: S.message; font-size: 14px; color: C.ink; wrap: word-wrap; }
             HorizontalLayout {
                 spacing: 10px; alignment: end;
                 if S.dialog == "confirm": Btn { text: "Quay lại"; clicked => { S.dialog = ""; } }
-                if S.dialog == "confirm": Btn { text: "Cài Windows"; primary: true; enabled: root.agreed; clicked => { S.start(); } }
+                if S.dialog == "confirm": Btn { text: S.other ? "Xoá ổ và cài" : "Cài Windows"; primary: true; enabled: root.agreed; clicked => { S.start(); } }
                 if S.dialog == "run": Btn { text: "Dừng"; clicked => { S.stop(); } }
                 if S.dialog == "ready": Btn { text: "Huỷ lần cài này"; clicked => { S.cancel(); } }
                 if S.dialog == "ready": Btn { text: "Để sau"; clicked => { S.dialog = ""; } }
                 if S.dialog == "ready": Btn { text: "Khởi động lại và cài"; primary: true; clicked => { S.reboot(); } }
+                if S.dialog == "done": Btn { text: "Để sau"; clicked => { S.dialog = ""; } }
+                if S.dialog == "done": Btn { text: "Tắt máy để tháo ổ"; primary: true; clicked => { S.power-off(); } }
                 if S.dialog == "error" || S.dialog == "info": Btn { text: "Đóng"; primary: true; clicked => { S.dialog = ""; } }
             }
         }
@@ -378,7 +448,7 @@ export component MainWindow inherits Window {
                 Fact { name: "Card màn hình"; value: S.gpu; }
                 Fact { name: "Secure Boot"; value: S.secure; }
                 Fact { name: "VMD"; value: S.vmd ? "Đang bật" : "Không có"; }
-                Fact { name: "BitLocker ổ " + S.target + ":"; value: S.bitlocker; }
+                if !S.other: Fact { name: "BitLocker ổ " + S.target + ":"; value: S.bitlocker; }
                 Fact { name: "Key theo máy"; value: S.oem; }
             }
         }
@@ -388,9 +458,13 @@ export component MainWindow inherits Window {
             width: parent.width; height: parent.height; content-width: self.width; content-height: max(self.height, page.preferred-height); interactive: false;
             page := VerticalLayout {
                 width: parent.width; padding: 14px; padding-left: 20px; padding-right: 20px; alignment: start;
-                if root.tab == 0: Install { }
+                if root.tab == 0: VerticalLayout { spacing: 12px; Modes { } Install { } }
                 if root.tab == 1: Backup { }
-                if root.tab == 2: After { }
+                if root.tab == 2: VerticalLayout {
+                    spacing: 10px;
+                    if S.other: Text { text: "Các mục này được làm ở máy nhận ổ, trong lần đăng nhập đầu. Máy đang dùng không thay đổi."; font-size: 13px; color: C.blue; }
+                    After { }
+                }
             }
           }
           // Thanh cuộn: luôn hiện khi còn nội dung bị khuất.
@@ -416,12 +490,12 @@ export component MainWindow inherits Window {
                 padding-left: 20px; padding-right: 20px; padding-top: 13px; padding-bottom: 13px; spacing: 12px;
                 VerticalLayout {
                     alignment: center; horizontal-stretch: 1;
-                    Text { text: S.busy ? "Đang kiểm tra..." : S.problem != "" ? S.problem : "Sẽ xoá toàn bộ ổ " + S.target + ": và cài " + S.editions[S.edition]; font-size: 14px; font-weight: 700; color: S.busy ? C.soft : S.problem != "" ? C.amber : C.red; wrap: word-wrap; }
+                    Text { text: S.busy ? "Đang kiểm tra..." : S.problem != "" ? S.problem : S.other ? "Sẽ xoá toàn bộ ổ " + S.disk-name + " và cài " + S.editions[S.edition] : "Sẽ xoá toàn bộ ổ " + S.target + ": và cài " + S.editions[S.edition]; font-size: 14px; font-weight: 700; color: S.busy ? C.soft : S.problem != "" ? C.amber : C.red; wrap: word-wrap; }
                     if !S.busy && S.problem == "" && S.warning != "": Text { text: S.warning; font-size: 12px; color: C.amber; overflow: elide; }
                 }
                 if root.tab == 2: Text { text: S.after-summary; font-size: 13px; color: C.ink; vertical-alignment: center; }
                 if root.tab == 2 && S.missing: Btn { text: "Tải trước vào kho"; height: 38px; enabled: !S.busy; clicked => { S.download(); } }
-                Btn { text: "Cài Windows"; primary: true; height: 38px; enabled: !S.busy && S.problem == ""; clicked => { S.dialog = "confirm"; } }
+                Btn { text: S.other ? "Cài lên ổ này" : "Cài Windows"; primary: true; height: 38px; enabled: !S.busy && S.problem == ""; clicked => { S.dialog = "confirm"; } }
             }
         }
     }

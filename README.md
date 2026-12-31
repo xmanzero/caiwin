@@ -21,6 +21,13 @@ Cài lại Windows ngay từ Windows đang chạy, không cần USB. Chọn bộ
 - Có BitLocker thì tạm ngưng ở ổ cài, và bắt lưu mã khôi phục hoặc tắt BitLocker ở các ổ dữ liệu trước khi xoá Windows cũ.
 - Mất điện giữa chừng thì tự làm tiếp khi có điện lại (xem phần giới hạn bên dưới).
 
+**Cài lên ổ khác**
+- Cài Windows lên một ổ cứng thứ hai mà không ảnh hưởng máy đang chạy, rồi tháo ra lắp sang máy khác. Xoá **cả ổ** được chọn.
+- Khoá sẵn ổ đang chạy Windows, ổ chứa caiwin.net, ổ chứa bộ cài, USB nhỏ và thẻ nhớ.
+- Dùng cho máy nhận ổ kiểu UEFI hoặc BIOS đời cũ. Không mang driver của máy này sang; thêm được driver từ thư mục.
+
+![Cài lên ổ khác](docs/anh/cai-len-o-khac.png)
+
 **Sao lưu, khôi phục**
 - Desktop, Documents, Downloads, Pictures, Videos, Music, dữ liệu Zalo PC, dấu trang và lịch sử Chrome, driver, Wi-Fi.
 - Đọc lại và đối chiếu từng file sau khi sao lưu. Có thể tự khôi phục vào Windows mới.
@@ -47,6 +54,7 @@ caiwin.net **không** kích hoạt hay bẻ khoá Windows và Office. Bạn cầ
 3. Tab **Sao lưu, khôi phục**: chọn dữ liệu cần giữ và nơi lưu.
 4. Tab **Sau khi cài**: chọn phần mềm và tuỳ chỉnh.
 5. Tab **Cài Windows**: chọn bộ cài, ổ cài, nơi chứa file cài, rồi bấm **Cài Windows**.
+   Muốn cài cho máy khác thì chọn **Cài lên ổ khác** ở đầu tab, chọn ổ cứng nhận Windows. Cài xong tắt máy, tháo ổ, lắp sang máy kia.
 6. Đọc kỹ hộp xác nhận. Trước khi khởi động lại vẫn huỷ được.
 
 Có thể làm bằng dòng lệnh, chạy trong cửa sổ có quyền quản trị:
@@ -82,6 +90,7 @@ Các bản đã phát hành và thay đổi: [CHANGELOG.md](CHANGELOG.md). Cách
 ## Đã thử tới đâu
 
 - **Máy thật:** một máy Intel Gen 12, UEFI, Secure Boot, cài từ Windows 10 lên 11 và cài lại Windows 11.
+- **Cài lên ổ khác:** mới thử trên máy ảo, Windows 11 cho máy UEFI và Windows 10 cho máy BIOS đời cũ. Chưa thử với ổ thật.
 - **Máy ảo:** UEFI và BIOS cũ, cả năm bộ cài ở trên, BitLocker với TPM ảo, rút điện ở nhiều bước.
 - **Chưa thử:** máy BIOS thật, laptop bật VMD, Windows Home tự mã hoá, chạy và sao lưu qua USB, khôi phục driver và Wi-Fi từ bản sao lưu.
 
