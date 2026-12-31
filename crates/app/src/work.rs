@@ -2,7 +2,7 @@
 use crate::{DiskRow, DriveRow, Item, MainWindow, PartRow, S};
 use caiwin_core::catalog::OFFICE_DEFAULT;
 use caiwin_core::unattend::{AFTER, FINISH, Unattend, check_names};
-use caiwin_setup::{backup::{self, Group}, bitlocker, drivers::{self, Keep}, other, prepare::{self, Opt, Plan}, store};
+use caiwin_setup::{backup::{self, Group}, bitlocker, drivers::{self, Keep}, other, pe, prepare::{self, Opt, Plan}, store};
 use caiwin_winsys::{disk, machine, volume};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use std::{path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc::Receiver}};
@@ -15,6 +15,8 @@ pub struct Choice {
     pub keys: String,
     /// Cài lên cả một ổ khác để mang đi: mã ổ, và máy nhận ổ có phải BIOS cũ không.
     pub other: bool, pub disk: String, pub bios: bool,
+    /// Đang chạy trong WinPE, và mã phân vùng đã chọn để cài.
+    pub pe: bool, pub place: String,
     pub pc: String, pub user: String, pub password: String, pub no_encrypt: bool,
     /// Các mã đã chọn ở Tab 3.
     pub pick: String,
@@ -28,6 +30,10 @@ impl Choice {
     fn options(&self) -> Opt {
         let mut o: Opt = [("iso", &self.iso), ("target", &self.target), ("stage", &self.stage), ("drivers", &self.drivers)].map(|(k, v)| (k.to_owned(), v.clone())).into();
         if self.other { o = [("iso".into(), self.iso.clone()), ("disk".into(), self.disk.clone()), ("boot".into(), if self.bios { "bios" } else { "uefi" }.into())].into(); }
+        if self.pe {
+            o.insert("drivers".into(), self.drivers.clone());
+            if !self.other { for k in ["target", "stage"] { o.remove(k); } o.insert("part".into(), self.place.clone()); }
+        }
         o.insert("index".into(), self.edition.to_string());
         o.insert("pick".into(), self.pick.clone());
         if !self.driver_dir.is_empty() { o.insert("driver-dir".into(), self.driver_dir.clone()); }
@@ -52,9 +58,15 @@ pub fn run(tasks: Receiver<Task>, ui: Weak<MainWindow>, stop: Arc<AtomicBool>) {
         if matches!(task, Task::Check(_)) { while let Ok(next) = tasks.try_recv() { let last = !matches!(next, Task::Check(_)); task = next; if last { break; } } }
         match task {
             Task::Quit => return,
-            Task::Machine(mut c) => { catalog(&ui, &mut c); windows(&ui); data(&ui, &mut c); describe(&ui); if c.iso.is_empty() { check(&ui, c) } else { open(&ui, c) } }
+            Task::Machine(mut c) => { catalog(&ui, &mut c); windows(&ui); if !c.pe { data(&ui, &mut c); } describe(&ui); if c.iso.is_empty() { check(&ui, c) } else { open(&ui, c) } }
             Task::Open(c) => open(&ui, c),
             Task::Check(c) => check(&ui, c),
+            Task::Prepare(c) if c.pe => {
+                match start_other(&ui, &c, &stop) {
+                    Ok(text) => show(&ui, move |s| { s.set_title("Đã cài xong Windows".into()); s.set_message(text.into()); s.set_wait(15); s.set_dialog("restart".into()); }),
+                    Err(e) => { fail(&ui, upper(e)); check(&ui, c); }
+                }
+            }
             Task::Prepare(c) if c.other => {
                 match start_other(&ui, &c, &stop) {
                     Ok(text) => show(&ui, move |s| { s.set_title("Đã cài xong lên ổ".into()); s.set_message(text.into()); s.set_dialog("done".into()); }),
@@ -126,6 +138,7 @@ pub fn run(tasks: Receiver<Task>, ui: Weak<MainWindow>, stop: Arc<AtomicBool>) {
                 Ok(m) => show(&ui, move |s| { s.set_title("Đã huỷ".into()); s.set_message(m.into()); s.set_dialog("info".into()); s.invoke_changed(); }),
                 Err(e) => fail(&ui, format!("Không huỷ được: {e}")),
             },
+            Task::Reboot if machine::is_winpe() => if !pe::reboot() { fail_as(&ui, "Đã cài xong Windows", "Không tự khởi động lại được. Hãy bấm nút khởi động lại của máy.".into()); },
             Task::Reboot => if !caiwin_setup::hidden("shutdown.exe").args(["/r", "/t", "0"]).status().is_ok_and(|s| s.success()) { fail(&ui, "Không khởi động lại được. Hãy tự khởi động lại máy, quá trình cài sẽ bắt đầu.".into()); },
         }
     }
@@ -260,16 +273,16 @@ fn describe(ui: &Weak<MainWindow>) {
     // Bỏ phần thừa trong tên CPU của hãng, ví dụ "12th Gen Intel(R) Core(TM) i5-12400F".
     let cpu = cpu.replace("(R)", "").replace("(TM)", "").split(" @").next().unwrap_or_default().trim().to_owned();
     let pc = machine::computer_name();
-    let size = drivers::estimate(Keep::All).map_or("Không đọc được kho driver".into(), |b| format!("Khoảng {}", gb(b)));
+    let size = if machine::is_winpe() { String::new() } else { drivers::estimate(Keep::All).map_or("Không đọc được kho driver".into(), |b| format!("Khoảng {}", gb(b))) };
     show(ui, move |s| {
         s.set_cpu(cpu.into()); s.set_ram(format!("{ram} GB").into()); s.set_gpu(gpu.into());
         s.set_secure(match secure { Some(true) => "Đang bật", Some(false) => "Đang tắt", None => "Không hỗ trợ" }.into());
         s.set_vmd(vmd); s.set_oem(if oem { "Có" } else { "Không có" }.into());
         s.set_driver_size(size.into());
-        if s.get_pc().is_empty() && !s.get_other() { s.set_pc(pc.as_str().into()); }
+        if s.get_pc().is_empty() && !s.get_other() && !s.get_pe() { s.set_pc(pc.as_str().into()); }
         s.set_this_pc(pc.into());
     });
-    if let Some(l) = prepare::pending() { ready(ui, l); }
+    if let Some(l) = prepare::pending().filter(|_| !machine::is_winpe()) { ready(ui, l); }
 }
 
 fn open(ui: &Weak<MainWindow>, mut c: Choice) {
@@ -315,16 +328,73 @@ fn check_other(ui: &Weak<MainWindow>, mut c: Choice) {
     if !all.as_ref().is_ok_and(|a| a.iter().any(|d| d.disk.id() == c.disk && d.locked.is_none())) { c.disk = String::new(); }
     let result = if let Err(e) = &all { Err(e.clone()) }
         else if c.iso.is_empty() { Err("Chọn hoặc tải bộ cài Windows để bắt đầu".into()) }
-        else if c.disk.is_empty() { Err("Chọn ổ cứng nhận Windows ở mục 2".into()) }
-        else { other::Plan::new(&c.options()).map(|p| (summary_other(&c, &p), p.notes().join(" "))) };
+        else if c.disk.is_empty() { Err(if c.pe { "Chọn ổ cứng cài Windows ở mục 2" } else { "Chọn ổ cứng nhận Windows ở mục 2" }.into()) }
+        else { other::Plan::new(&c.options()).map(|p| (summary_other(&c, &p), p.notes().join(" "), p.old_drivers())) };
+    let old = if !c.pe { None } else { let on = all.as_ref().ok().and_then(|a| a.iter().find(|d| d.disk.id() == c.disk)).map(|d| pe::windows_on(d.disk.number, None).is_some()); Some(driver_text(&c, on, result.as_ref().ok().map(|r| r.2))) };
     show(ui, move |s| {
+        if let Some(t) = old { s.set_driver_size(t.into()); }
         let rows = whole_disks(&all.unwrap_or_default());
         if let Some(d) = rows.iter().find(|d| d.id == c.disk.as_str()) { s.set_disk_name(d.name.clone()); }
         s.set_disks(model(rows)); s.set_disk(c.disk.into());
-        let (problem, warning) = match result { Ok((text, notes)) => { s.set_summary(text.into()); (String::new(), notes) } Err(e) => (upper(e), String::new()) };
+        let (problem, warning) = match result { Ok((text, notes, _)) => { s.set_summary(text.into()); (String::new(), notes) } Err(e) => (upper(e), String::new()) };
         s.set_problem(problem.into()); s.set_warning(warning.into());
         s.set_busy(false);
     });
+}
+
+/// Lời giải thích ở mục driver khi chạy trong WinPE. on: ổ đã chọn có Windows cũ không; None: chưa chọn ổ.
+fn driver_text(c: &Choice, on: Option<bool>, got: Option<(usize, u64)>) -> String {
+    match (on, got) {
+        (None, _) => "Lấy từ Windows cũ trước khi xoá.".into(),
+        (Some(false), _) => "Không thấy Windows 10, 11 cũ ở chỗ đã chọn nên không có driver để lấy.".into(),
+        (_, Some((n, bytes))) if c.drivers == "all" => format!("Lấy {n} gói, {} từ Windows cũ trước khi xoá.", if bytes < 1 << 30 { format!("{} MB", bytes.div_ceil(1 << 20)) } else { gb(bytes) }),
+        _ => "Lấy từ Windows cũ trước khi xoá.".into(),
+    }
+}
+
+/// WinPE, cài vào một phân vùng.
+fn check_place(ui: &Weak<MainWindow>, mut c: Choice) {
+    let all = pe::places(&c.options()).or_else(|_| pe::places(&Opt::new()));
+    let found = all.as_ref().ok().and_then(|a| a.iter().flat_map(|d| &d.places).find(|p| p.id == c.place && p.locked.is_none())).cloned();
+    if found.is_none() { c.place = String::new(); }
+    let name = found.as_ref().map_or(String::new(), |p| p.letter.map_or("phân vùng đã chọn".into(), |l| format!("ổ {l}:")));
+    let note = found.as_ref().map_or(String::new(), |p| place_note(&name, p));
+    let result = if let Err(e) = &all { Err(e.clone()) }
+        else if c.iso.is_empty() { Err("Chọn hoặc tải bộ cài Windows để bắt đầu".into()) }
+        else if c.place.is_empty() { Err("Chọn phân vùng cài Windows ở mục 2".into()) }
+        else { other::Plan::new(&c.options()).map(|p| (summary_pe(&c, &p, &note), p.notes().join(" "), p.old_drivers())) };
+    let drivers = driver_text(&c, found.as_ref().map(|p| p.windows), result.as_ref().ok().map(|r| r.2));
+    show(ui, move |s| {
+        let rows = all.unwrap_or_default().iter().map(|d| {
+            let total: u64 = d.places.iter().map(|p| p.partition.reference.size).sum::<u64>().max(1);
+            let parts = d.places.iter().filter(|p| p.partition.boots || p.partition.reference.size > 32 << 20).map(|p| {
+                let size = p.partition.reference.size;
+                let name = p.letter.map_or(if p.partition.boots && !p.partition.reference.id.is_mbr() { "EFI".into() } else { "Ẩn".to_string() }, |l| format!("{l}:"));
+                PartRow { id: if p.locked.is_none() { p.id.as_str() } else { "" }.into(), name: if p.windows { format!("{name} Windows cũ") } else { name }.into(),
+                    info: if size < 1 << 30 { format!("{} MB", size >> 20) } else { gb(size) }.into(), weight: (size as f32 / total as f32).sqrt(), ..PartRow::default() }
+            }).collect();
+            DiskRow { name: format!("{} ({})", d.disk.model, label(d.disk.size)).into(), reason: d.locked.as_ref().map_or(String::new(), |_| if d.disk.external || d.disk.removable { "Cắm qua USB, không chọn được" } else { "Đĩa động, không chọn được" }.into()).into(), parts: model(parts), ..DiskRow::default() }
+        }).collect();
+        s.set_disks(model(rows)); s.set_place(c.place.into()); s.set_place_name(name.into()); s.set_place_note(note.into()); s.set_driver_size(drivers.into());
+        let (problem, warning) = match result { Ok((text, notes, _)) => { s.set_summary(text.into()); (String::new(), notes) } Err(e) => (upper(e), String::new()) };
+        s.set_problem(problem.into()); s.set_warning(warning.into());
+        s.set_busy(false);
+    });
+}
+
+/// Những gì sẽ mất, để người dùng nhận ra đúng phân vùng.
+fn place_note(name: &str, p: &pe::Place) -> String {
+    let used = match p.used { Some(n) => format!("đang dùng {} / {}", gb(n), gb(p.partition.reference.size)), None if p.bitlocker => "đang khoá BitLocker, không xem được bên trong".into(), None => "không đọc được bên trong".into() };
+    let who = if p.users.is_empty() { String::new() } else { format!(". Tài khoản: {}", p.users.join(", ")) };
+    upper(format!("{name} {used}{}{who}. Tất cả sẽ mất.", if p.windows { ", có Windows cũ" } else { "" }))
+}
+
+fn summary_pe(c: &Choice, p: &other::Plan, what: &str) -> String {
+    let (n, bytes) = p.old_drivers();
+    let drivers = if n == 0 { "không nạp driver cũ".into() } else { format!("nạp lại {n} gói ({} MB) của Windows cũ", bytes.div_ceil(1 << 20)) };
+    let extra = if c.driver_dir.is_empty() { String::new() } else { format!(", thêm từ {}", c.driver_dir) };
+    format!("{what}\nTrên ổ cứng: {} ({})\n\nCài: {}\nTừ file: {}\nDriver: {drivers}{extra}\nSau khi cài: {}\nKHÔNG sao lưu dữ liệu trước khi cài\n\nĐừng rút ổ chứa bộ cài và đừng tắt máy khi đang cài. Xong thì máy tự khởi động lại.",
+        p.place().disk().model, label(p.place().disk().size), p.edition(), c.iso, after_text(p.chosen()))
 }
 
 fn after_text(c: &caiwin_core::catalog::Catalog) -> String {
@@ -333,7 +403,8 @@ fn after_text(c: &caiwin_core::catalog::Catalog) -> String {
 }
 
 fn summary_other(c: &Choice, p: &other::Plan) -> String {
-    let d = p.disk();
+    let other::Place::Disk(d) = p.place() else { return String::new() };
+    if c.pe { return summary_pe(c, p, &format!("{}. Mọi thứ trên ổ này sẽ mất.\nKiểu khởi động: {}", d.contents(), if c.bios { "BIOS đời cũ" } else { "UEFI" })); }
     format!("{}. Mọi thứ trên ổ này sẽ mất.\nSố ổ: {}\n\nCài: {}\nTừ file: {}\nMáy nhận ổ: {}\nDriver: {}\nLàm ở máy nhận ổ: {}\n\nMáy đang dùng không bị thay đổi, không phải khởi động lại.",
         d.contents(), d.disk.serial, p.edition(), c.iso, if c.bios { "BIOS đời cũ" } else { "UEFI" }, if c.driver_dir.is_empty() { "không nạp" } else { &c.driver_dir }, after_text(p.chosen()))
 }
@@ -346,8 +417,9 @@ fn start_other(ui: &Weak<MainWindow>, c: &Choice, stop: &AtomicBool) -> Result<S
     std::fs::write(&file, xml).map_err(|e| format!("ghi thiết lập: {e}"))?;
     let mut opt = c.options();
     opt.insert("unattend".into(), file.to_string_lossy().into_owned());
-    let result = other::Plan::new(&opt).and_then(|p| p.execute(&|step, ratio| progress(ui, stop, step, ratio)).map(|n| (p.disk().disk.model.clone(), n)));
+    let result = other::Plan::new(&opt).and_then(|p| p.execute(&|step, ratio| progress(ui, stop, step, ratio)).map(|n| (p.place().disk().model.clone(), n)));
     let _ = std::fs::remove_file(&file); // có mật khẩu dạng chữ thường
+    if c.pe { return result.map(|(_, notes)| [vec!["Lần bật đầu tiên Windows tự cài nốt, không cần thao tác.\n\nNếu máy lại vào WinPE, hãy rút USB khởi động ra rồi bật lại.".to_string()], notes].concat().join("\n\n")); }
     result.map(|(name, notes)| [vec![format!("Tắt máy, tháo ổ {name} rồi lắp sang máy kia. Lần bật đầu tiên Windows tự cài nốt, không cần thao tác.\n\nĐừng khởi động máy này từ ổ đó, vì Windows sẽ nhận driver của máy này.")], notes].concat().join("\n\n"))
 }
 
@@ -365,7 +437,7 @@ fn disks(target: char) -> Vec<DiskRow> {
             let size = if p.reference.size < 1 << 30 { format!("{} MB", p.reference.size >> 20) } else { gb(p.reference.size) };
             PartRow { letter: letter.map(String::from).unwrap_or_default().into(), name: letter.map_or(if p.boots { if p.reference.id.is_mbr() { "Khởi động".into() } else { "EFI".into() } } else { "Ẩn".into() }, |l| format!("{l}:")).into(), info: size.into(),
                 // Căn bậc hai: ổ nhỏ vẫn đủ rộng để đọc.
-                weight: (p.reference.size as f32 / total as f32).sqrt(), target: letter == Some(target) }
+                weight: (p.reference.size as f32 / total as f32).sqrt(), target: letter == Some(target), ..PartRow::default() }
         }).collect();
         DiskRow { title: format!("Đĩa {n}, {}", gb(total)).into(), parts: model(parts), ..DiskRow::default() }
     }).collect()
@@ -377,6 +449,7 @@ fn check(ui: &Weak<MainWindow>, mut c: Choice) {
     let copying = copy_problem(&c);
     { let (problem, n) = (copying.clone().unwrap_or_default(), c.copy.len()); show(ui, move |s| { s.set_copy_problem(problem.into()); s.set_copy_size(format!("Đã chọn {n} mục").into()); }); }
     if c.other { return check_other(ui, c); }
+    if c.pe { return check_place(ui, c); }
     let target = c.target.chars().next().unwrap_or('C');
     let mut opt = c.options();
     let need = if c.iso.is_empty() { Ok(0) } else { prepare::need(&opt) };

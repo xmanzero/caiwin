@@ -130,6 +130,16 @@ pub fn fetch_windows(w: &Windows, report: Report) -> Step<PathBuf> {
     Ok(to)
 }
 
+/// Đọc hết bộ cài một lượt để biết ổ chứa nó còn tốt. File lấy từ danh mục thì phải khớp mã băm.
+pub fn check_windows(file: &Path, report: Report) -> Step {
+    let got = crate::prepare::copy_with(file, file, &|r| report("Đang kiểm tra bộ cài", r)).map_err(|e| if e == STOPPED { e } else { format!("không đọc được hết bộ cài, có thể ổ chứa nó bị lỗi ({e})") })?;
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    match catalog()?.windows.iter().find(|w| w.file.eq_ignore_ascii_case(&name)) {
+        Some(w) if !got.eq_ignore_ascii_case(&w.sha256) => Err(format!("file {name} bị hỏng hoặc không phải bản gốc. Hãy xoá file này rồi tải lại")),
+        _ => Ok(()),
+    }
+}
+
 /// Dung lượng file trên máy chủ.
 fn length(url: &str) -> Option<u64> {
     let head = curl(&["-I"], url).output().ok()?;

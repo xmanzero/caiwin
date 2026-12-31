@@ -20,7 +20,11 @@ impl Keep {
 
 /// Dung lượng từng gói hãng thứ ba, đọc từ kho driver mà chưa ghi gì. Gói hãng thứ ba có bản sao .inf là oem*.inf.
 pub fn sizes() -> Step<Vec<(Class, u64)>> {
-    let windows = PathBuf::from(std::env::var_os("SystemRoot").ok_or("thiếu SystemRoot")?);
+    Ok(packages(Path::new(&std::env::var_os("SystemRoot").ok_or("thiếu SystemRoot")?))?.into_iter().map(|(_, c, n)| (c, n)).collect())
+}
+
+/// Các gói hãng thứ ba trong một thư mục Windows, đang chạy hay không đều được: thư mục gói, nhóm, dung lượng.
+fn packages(windows: &Path) -> Step<Vec<(PathBuf, Class, u64)>> {
     let list = |p: &Path| fs::read_dir(p).map(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>()).map_err(|e| format!("đọc {}: {e}", p.display()));
     let is_inf = |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("inf"));
     let oem: HashMap<Vec<u8>, Class> = list(&windows.join("INF"))?.into_iter().filter(is_inf)
@@ -31,7 +35,7 @@ pub fn sizes() -> Step<Vec<(Class, u64)>> {
     for package in list(&windows.join("System32\\DriverStore\\FileRepository"))? {
         let hit = list(&package).unwrap_or_default().iter().filter(|p| is_inf(p)).filter(|p| fs::metadata(p).is_ok_and(|m| lengths.contains(&m.len())))
             .find_map(|p| fs::read(p).ok().and_then(|b| oem.get(&b).copied()));
-        if let Some(class) = hit { out.push((class, size(&package)?)); }
+        if let Some(class) = hit { let n = size(&package)?; out.push((package, class, n)); }
     }
     Ok(out)
 }
@@ -39,6 +43,22 @@ pub fn sizes() -> Step<Vec<(Class, u64)>> {
 pub fn estimate(keep: Keep) -> Step<u64> {
     if keep == Keep::None { return Ok(0); }
     Ok(sizes()?.iter().filter(|(c, _)| keep.wants(*c)).map(|(_, n)| n).sum())
+}
+
+/// Driver cần lấy lại từ một Windows không chạy.
+pub fn offline(windows: &Path, keep: Keep) -> Step<Vec<(PathBuf, u64)>> {
+    if keep == Keep::None { return Ok(Vec::new()); }
+    Ok(packages(windows)?.into_iter().filter(|(_, c, _)| keep.wants(*c)).map(|(p, _, n)| (p, n)).collect())
+}
+
+/// Chép các gói đó ra `to`. Mỗi thư mục trong kho driver là một gói đầy đủ, nạp lại được ngay.
+pub fn copy_offline(packages: &[(PathBuf, u64)], to: &Path, report: crate::prepare::Report) -> Step {
+    clean(to)?;
+    for (n, (p, _)) in packages.iter().enumerate() {
+        if !report("Đang cất driver của Windows cũ", n as f32 / packages.len() as f32) { return Err(crate::prepare::STOPPED.into()); }
+        copy_extra(p, &to.join(p.file_name().unwrap_or_default()))?;
+    }
+    Ok(())
 }
 
 type Step<T = ()> = Result<T, String>;

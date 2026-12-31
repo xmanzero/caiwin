@@ -410,3 +410,20 @@ Kiểm tra: `test-bitlocker.py sau-format|truoc-xoa|huy|mot-o` (C: và K: mã ho
 - Lỗi nạp driver không làm hỏng lần cài nhưng phải báo ra.
 
 Kiểm tra (31/12/2026, đúng gói 0.2.0): `test-o-khac-gd.py` (bấm chuột, dừng giữa chừng, cài lại, tắt máy, máy B tới Desktop), `test-reinstall.py` Windows 10 và 11 để chắc kiểu cài cũ không hỏng. Lõi chạy bằng `test-o-khac.py uefi|bios` ở bản build ngay trước đó: từ chối ổ Windows, ổ bộ cài, sai mã ổ; BCD và firmware máy A không đổi. Bung Windows trong máy ảo mất 15 đến 21 phút, chậm hơn trong WinPE, chưa rõ nguyên nhân. Máy thật (31/12/2026, chủ dự án tự thử): cài từ máy Gen 12 lên ổ thứ hai, mang sang máy khác chạy bình thường; chưa ghi lại thời gian, bản Windows và kiểu khởi động. Chưa thử: ổ cắm qua USB, thêm driver VMD.
+
+## 24. Cài thẳng trong WinPE (31/12/2026)
+
+Trước bản 0.3.0, mở caiwin trong WinPE vẫn đòi vùng tạm trên ổ cũ và từ chối ổ USB, vì luôn coi như đang ở trong Windows. Vùng tạm chỉ cần khi Windows đang chạy nằm trên ổ sẽ xoá; trong WinPE thì không.
+
+**Chủ dự án chốt:** hai kiểu "Cài vào một phân vùng" và "Cài lên cả ổ"; không chọn sẵn ổ nào; ẩn tab Sao lưu ở bản này; xong thì tự khởi động lại (đếm ngược 15 giây, có nút hoãn).
+
+- `pe.rs` chọn phân vùng và dọn dẹp; các bước cài dùng chung với mục 23 trong `other.rs`. Lệnh `parts`, `install-disk --part ID`.
+- Phân vùng nhận ra bằng ổ cứng (số, dung lượng, tên, sê-ri) + vị trí + dung lượng, đọc lại ngay trước khi xoá.
+- Khoá: ổ cắm qua USB (thường chứa chính bộ cài), đĩa động, phân vùng EFI, phân vùng dưới 32 GB, phân vùng chứa caiwin, bộ cài hoặc driver. Bộ cài nằm ở D: trên cùng ổ cứng thì vẫn cài được vào C:.
+- Phân vùng khởi động: lấy trên cùng ổ, không có thì lấy ở ổ khác trong máy và báo; nhiều hơn một thì dừng. Không bao giờ dùng ổ USB.
+- Trước khi xoá: đọc hết bộ cài một lượt, file trong danh mục phải khớp SHA-256. Đối chiếu từng luồng bằng wimlib đã thử và bỏ: ISO 6 GB mất hơn 9 phút.
+- Driver: chép các gói `oem*.inf` từ kho driver của Windows cũ (chỉ Windows 10 trở lên) ra `caiwin-tam` cạnh chương trình, xong thì xoá. Cài hỏng thì giữ lại.
+- Windows cũ đã hẹn một lần cài lại chưa chạy: gỡ mục khởi động đó và cất `job.json`, không thì lần khởi động kế tiếp sẽ xoá Windows vừa cài.
+- Mất điện sau khi xoá: Windows cũ đã mất, vào lại WinPE và cài lại. Chấp nhận, vì người dùng đang có sẵn WinPE và bộ cài.
+
+Kiểm tra: `test-winpe.py part|part-hen|disk` (WinPE gốc, `DIA=|-mbr|-mbr1`, `BO=w10.esd|w11.esd|iso`), và bấm tay giao diện trong Hiren's BootCD PE 2.0.3. Chưa thử: máy thật, ổ BitLocker, VMD.

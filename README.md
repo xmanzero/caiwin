@@ -67,6 +67,17 @@ caiwin-cli plan --target C --stage D --iso D:\win.iso --index 6
 
 `info` in số thứ tự các bản Windows để điền vào `--index`. `plan` chỉ kiểm tra và in ra việc sẽ làm. Đổi `plan` thành `prepare` là hẹn cài thật ở lần khởi động lại kế tiếp; huỷ bằng `caiwin-cli cancel --stage D`. Lệnh `prepare` không tự tạo tài khoản, muốn vậy phải thêm `--unattend`. Các lệnh khác ghi ở đầu file [main.rs](crates/cli/src/main.rs).
 
+### Máy không vào được Windows, hoặc muốn cài từ WinPE
+
+Chép cả thư mục caiwin.net (kèm `kho` nếu có) vào USB hoặc ổ cứng di động. Khởi động máy vào một bộ WinPE có Desktop, rồi mở `caiwin.exe`. caiwin.net tự nhận ra WinPE và cài thẳng, không cần chỗ trống trên ổ cũ.
+
+![Cài trong WinPE](docs/anh/cai-trong-winpe.png)
+
+- **Cài vào một phân vùng:** chỉ xoá phân vùng được chọn, giữ nguyên các ổ còn lại.
+- **Cài lên cả ổ:** xoá và chia lại toàn bộ ổ cứng.
+
+Đừng rút ổ chứa bộ cài và đừng tắt máy khi đang cài. Nếu lỡ mất điện thì Windows cũ đã mất, vào lại WinPE và cài lại. Chế độ này chưa có sao lưu dữ liệu.
+
 ## Tự thêm phần mềm, bộ cài
 
 Danh sách nằm ở [configs/danh-muc.json](configs/danh-muc.json). Chép file này ra cạnh `caiwin.exe` rồi sửa, không cần build lại.
@@ -91,6 +102,7 @@ Các bản đã phát hành và thay đổi: [CHANGELOG.md](CHANGELOG.md). Cách
 
 - **Máy thật:** một máy Intel Gen 12, UEFI, Secure Boot, cài từ Windows 10 lên 11 và cài lại Windows 11.
 - **Cài lên ổ khác:** trên máy ảo, Windows 11 cho máy UEFI và Windows 10 cho máy BIOS đời cũ. Trên máy thật đã cài một lần lên ổ SSD thứ hai rồi mang sang máy khác, Windows chạy bình thường. Chưa thử ổ cắm qua hộp USB.
+- **Cài trong WinPE:** mới thử trên máy ảo, bằng Hiren's BootCD PE và WinPE gốc của Microsoft, máy UEFI và BIOS đời cũ. Chưa thử trên máy thật.
 - **Máy ảo:** UEFI và BIOS cũ, cả năm bộ cài ở trên, BitLocker với TPM ảo, rút điện ở nhiều bước.
 - **Chưa thử:** máy BIOS thật, laptop bật VMD, Windows Home tự mã hoá, chạy và sao lưu qua USB, khôi phục driver và Wi-Fi từ bản sao lưu.
 

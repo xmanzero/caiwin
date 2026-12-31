@@ -15,6 +15,10 @@
 //!       caiwin-cli disks [--iso F]      các ổ cứng, và ổ nào cài được để mang sang máy khác
 //!       caiwin-cli plan-disk|install-disk --disk ID --iso F --index N [--boot uefi|bios] [--unattend F] [--driver-dir D] [--pick ...]
 //!                    XOÁ CẢ Ổ rồi cài Windows lên đó, không khởi động lại máy này. ID lấy từ lệnh disks
+//!       caiwin-cli parts [--iso F]      (trong WinPE) các phân vùng, và phân vùng nào cài được
+//!       caiwin-cli plan-disk|install-disk --part ID --iso F --index N [--drivers all|storage|none] ...
+//!                    (trong WinPE) chỉ xoá phân vùng đó rồi cài Windows cho máy này. Trong WinPE, --disk và --part đều
+//!                    lấy lại driver của Windows cũ theo --drivers
 //!       --pick MA,MA,...   phần mềm, tuỳ chỉnh, ứng dụng rác trong danh-muc.json, làm ngay sau khi cài Windows
 //!                          Office: ltsc2024:Word+Excel+Outlook (không ghi thì cài Word, Excel, PowerPoint)
 //!       caiwin-cli windows [--id MA]    bộ cài Windows tải được; có --id thì tải vào kho và in đường dẫn, dùng cho --iso
@@ -27,7 +31,7 @@
 //!       caiwin-cli sau-cai   (chạy từ ProgramData\CaiWin, trong Windows mới)
 //!       caiwin-cli version
 //!       caiwin-cli finish   (chạy từ ProgramData\CaiWin, trong Windows mới)
-use caiwin_setup::{after, backup, bitlocker, other, prepare, store};
+use caiwin_setup::{after, backup, bitlocker, other, pe, prepare, store};
 use std::{cell::RefCell, collections::HashMap, process::ExitCode};
 
 fn run() -> Result<(), String> {
@@ -50,12 +54,16 @@ fn run() -> Result<(), String> {
         "disks" => other::disks(&opt).map(|all| for d in all {
             println!("{}  {:.1} GB  {}\n    {}\n    --disk \"{}\"", d.disk.model, d.disk.size as f64 / 1e9, d.contents(), d.locked.as_deref().unwrap_or("dùng được"), d.disk.id());
         }),
+        "parts" => pe::places(&opt).map(|all| for d in all {
+            println!("{}  {:.1} GB  {}", d.disk.model, d.disk.size as f64 / 1e9, d.locked.unwrap_or_default());
+            for p in d.places { println!("    {}  {:.1} GB  windows={} {}  {}\n    --part \"{}\"", p.letter.map_or("-".into(), |l| format!("{l}:")), p.partition.reference.size as f64 / 1e9, p.windows, p.users.join(","), p.locked.as_deref().unwrap_or("dùng được"), p.id); }
+        }),
         "plan-disk" => other::Plan::new(&opt).map(|p| println!("{p}")),
         "install-disk" => { let p = other::Plan::new(&opt)?; println!("{p}");
             let last = RefCell::new(String::new());
             let notes = p.execute(&|step, _| { if *last.borrow() != step { println!("{step}"); step.clone_into(&mut last.borrow_mut()); } true })?;
             for n in notes { println!("CHÚ Ý: {n}"); }
-            println!("XONG: tắt máy, tháo ổ, lắp sang máy khác");
+            println!("XONG: {}", if caiwin_winsys::machine::is_winpe() { "khởi động lại để vào Windows mới" } else { "tắt máy, tháo ổ, lắp sang máy khác" });
             Ok(()) }
         "drives" => prepare::drives(&opt).map(|all| for d in all {
             println!("{}:  trống {:.1} GB  {}", d.letter, d.free as f64 / (1u64 << 30) as f64, d.problem(0).unwrap_or("dùng được".into()));
@@ -117,7 +125,7 @@ fn run() -> Result<(), String> {
         "version" => { println!("caiwin.net {} {}", env!("CARGO_PKG_VERSION"), caiwin_core::BUILD); Ok(()) }
         "finish" => prepare::finish(),
         "cancel" => prepare::cancel(&opt).map(|m| println!("{m}")),
-        _ => Err("lệnh phải là info, drives, disks, plan-disk, install-disk, list, plan, prepare, cancel, backup, restore, download, apply, sau-cai hoặc finish".into()),
+        _ => Err("lệnh phải là info, drives, disks, parts, plan-disk, install-disk, list, plan, prepare, cancel, backup, restore, download, apply, sau-cai hoặc finish".into()),
     }
 }
 

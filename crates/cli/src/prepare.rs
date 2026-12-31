@@ -80,12 +80,15 @@ impl Source {
     pub fn new(opt: &Opt) -> Step<Self> {
         if !opt.contains_key("iso") { return Ok(Self { image: file(opt, "image")?, boot: Boot::Files { pe: file(opt, "pe")?, sdi: file(opt, "sdi")?, sxs: None }, _iso: None }); }
         let path = file(opt, "iso")?;
+        // Trong WinPE không cần phần khởi động của bộ cài: file install.wim hoặc install.esd lấy riêng ra cũng dùng được.
+        let alone = |path: &Path| Self { image: path.to_owned(), boot: Boot::Files { pe: PathBuf::new(), sdi: PathBuf::new(), sxs: Some(path.with_file_name("sxs")).filter(|p| p.is_dir()) }, _iso: None };
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wim")) { return if machine::is_winpe() { Ok(alone(&path)) } else { Err("trong Windows hãy chọn file ISO, không chọn file .wim".into()) }; }
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("esd")) {
             let all = Wim::open(&path)?.images()?;
             // Ba image đầu: file của bộ cài, WinPE, WinPE kèm trình cài. Dùng image WinPE cuối, giống image khởi động trong boot.wim của ISO.
             let pe = all.iter().rfind(|i| i.setup && !i.build.is_empty()).map(|i| i.index);
             let media = all.iter().find(|i| i.setup && i.build.is_empty()).map(|i| i.index);
-            let (Some(pe), Some(media)) = (pe, media) else { return Err("file .esd này không kèm phần khởi động. Hãy dùng file ISO, hoặc tải bằng nút Tải về".into()) };
+            let (Some(pe), Some(media)) = (pe, media) else { return if machine::is_winpe() { Ok(alone(&path)) } else { Err("file .esd này không kèm phần khởi động. Hãy dùng file ISO, hoặc tải bằng nút Tải về".into()) } };
             return Ok(Self { image: path, boot: Boot::Inside { pe, media }, _iso: None });
         }
         let iso = Iso::open(&path).map_err(|e| format!("gắn ISO: {e}"))?;
@@ -134,7 +137,8 @@ impl Source {
 }
 
 /// Windows 11 24H2 trở đi không khởi động được trên CPU không có SSE4.2.
-fn cpu_problem(build: &str, sse42: bool) -> Option<String> {
+pub(crate) fn cpu_problem(build: &str) -> Option<String> { cpu_check(build, std::is_x86_feature_detected!("sse4.2") && std::is_x86_feature_detected!("popcnt")) }
+fn cpu_check(build: &str, sse42: bool) -> Option<String> {
     (!sse42 && build.parse::<u32>().is_ok_and(|b| b >= 26100)).then(|| "CPU máy này quá cũ (không có SSE4.2), bản Windows này cài xong sẽ không khởi động được. Hãy chọn Windows 10".into())
 }
 
@@ -236,7 +240,7 @@ impl Plan {
         let chosen = images.into_iter().find(|i| i.index == index).ok_or(format!("bộ cài không có bản số {index}"))?;
         if chosen.arch != "9" { return Err("chỉ hỗ trợ Windows x64".into()); }
         if chosen.bytes + (10 << 30) > target.reference.size { return Err(format!("phân vùng cài quá nhỏ cho {}", chosen.name)); }
-        if let Some(e) = cpu_problem(&chosen.build, std::is_x86_feature_detected!("sse4.2") && std::is_x86_feature_detected!("popcnt")) { return Err(e); }
+        if let Some(e) = cpu_problem(&chosen.build) { return Err(e); }
         if chosen.setup { return Err(format!("image số {index} không phải Windows để cài")); }
         let edition = format!("{} build {}", chosen.name, chosen.build);
         let unattend = opt.contains_key("unattend").then(|| file(opt, "unattend")).transpose()?;
@@ -529,7 +533,7 @@ pub fn copy(from: &Path, to: &Path) -> Step<String> { copy_with(from, to, &|_| t
 
 pub fn hash(file: &Path) -> Step<String> { copy(file, file) }
 
-fn copy_with(from: &Path, to: &Path, report: &dyn Fn(f32) -> bool) -> Step<String> {
+pub(crate) fn copy_with(from: &Path, to: &Path, report: &dyn Fn(f32) -> bool) -> Step<String> {
     let err = |e: std::io::Error| format!("chép {}: {e}", from.display());
     let mut input = File::open(from).map_err(err)?;
     let (total, mut done) = (input.metadata().map_err(err)?.len().max(1), 0u64);
@@ -597,9 +601,9 @@ fn remove_boot(dir: &Path) -> Step {
 mod tests {
     use super::guid_in;
     #[test] fn cpu_cu_khong_cai_ban_moi() {
-        use super::cpu_problem;
-        assert!(cpu_problem("26300", false).is_some());
-        assert!(cpu_problem("26300", true).is_none() && cpu_problem("22631", false).is_none() && cpu_problem("19041", false).is_none());
+        use super::cpu_check;
+        assert!(cpu_check("26300", false).is_some());
+        assert!(cpu_check("26300", true).is_none() && cpu_check("22631", false).is_none() && cpu_check("19041", false).is_none());
     }
     #[test] fn doc_guid_moi_ngon_ngu() {
         let g = "{c03a631b-0409-11f2-907b-345a604670e6}";

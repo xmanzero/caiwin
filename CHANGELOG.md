@@ -2,6 +2,12 @@
 
 Số phiên bản: `0.1.1` là sửa lỗi, `0.2.0` là thêm chức năng. Mỗi bản phát hành phải có một mục ở đây.
 
+## 0.3.0
+
+- **Cài thẳng trong WinPE:** mở caiwin.net từ USB hoặc ổ cứng di động khi máy đang ở WinPE thì cài luôn, không cần chỗ trống trên ổ cũ, không phải khởi động lại giữa chừng. Chọn "Cài vào một phân vùng" (giữ các ổ còn lại) hoặc "Cài lên cả ổ". Xong thì máy tự khởi động lại.
+- Trong WinPE, driver được lấy từ Windows cũ trước khi xoá.
+- Trong WinPE, dùng được cả file install.wim, install.esd lấy riêng ra. Tab Sao lưu tạm ẩn.
+
 ## 0.2.0
 
 - **Cài lên ổ khác:** cài Windows lên một ổ cứng thứ hai ngay trong Windows đang chạy, không phải khởi động lại, rồi tháo ổ lắp sang máy khác. Chọn được máy nhận ổ là UEFI hay BIOS đời cũ. Phần mềm và tuỳ chỉnh được làm ở máy nhận ổ.
