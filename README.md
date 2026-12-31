@@ -90,7 +90,7 @@ Các bản đã phát hành và thay đổi: [CHANGELOG.md](CHANGELOG.md). Cách
 ## Đã thử tới đâu
 
 - **Máy thật:** một máy Intel Gen 12, UEFI, Secure Boot, cài từ Windows 10 lên 11 và cài lại Windows 11.
-- **Cài lên ổ khác:** mới thử trên máy ảo, Windows 11 cho máy UEFI và Windows 10 cho máy BIOS đời cũ. Chưa thử với ổ thật.
+- **Cài lên ổ khác:** trên máy ảo, Windows 11 cho máy UEFI và Windows 10 cho máy BIOS đời cũ. Trên máy thật đã cài một lần lên ổ SSD thứ hai rồi mang sang máy khác, Windows chạy bình thường. Chưa thử ổ cắm qua hộp USB.
 - **Máy ảo:** UEFI và BIOS cũ, cả năm bộ cài ở trên, BitLocker với TPM ảo, rút điện ở nhiều bước.
 - **Chưa thử:** máy BIOS thật, laptop bật VMD, Windows Home tự mã hoá, chạy và sao lưu qua USB, khôi phục driver và Wi-Fi từ bản sao lưu.
 
