@@ -195,7 +195,7 @@ Nên mua chứng thư ký số: tool sửa boot, format ổ và gỡ Defender r�
 | Ký tự ổ có đổi trong WinPE? | **Có.** D: của máy thật thành C:. Không bao giờ dùng ký tự ổ để chọn nơi format |
 | Tin nhắn Zalo sau khi cài lại | Còn, phải đăng nhập lại (mục 16) |
 | Tiện ích Chrome sau khi cài lại | Chưa thử |
-| BitLocker chỉ tạm ngưng có đủ? | Chưa thử |
+| BitLocker chỉ tạm ngưng có đủ? | **Đủ** (máy ảo, mục 22) |
 
 Đã thử với `boot.wim` của Windows 11 23H2. Chưa thử máy có VMD.
 
@@ -381,3 +381,16 @@ Kiểm tra: `NGUON=w11.esd|w10.esd test-reinstall.py` (cài và rút điện sau
 ## 21. Giữ ký tự ổ (31/12/2026)
 
 Windows mới phát ký tự theo thứ tự nhận ổ, nên máy có hai đĩa hoặc có ổ CD hay bị đổi D: với E: (gặp ở bài thử BIOS + đĩa thứ hai). `job.json` có `letters`: ký tự và định danh của mọi phân vùng trong Windows cũ, trừ ổ sẽ bị xoá. Lần đăng nhập đầu, `finish` trả lại đúng ký tự trước khi khôi phục dữ liệu và cài phần mềm; ổ khác đang chiếm ký tự đó (ví dụ ổ CD) nhận ký tự trống. Nhật ký: `ky-tu-o` trong `C:\ProgramData\CaiWin\caiwin.log`. Ổ đã rút ra thì bỏ qua.
+
+## 22. BitLocker (31/12/2026)
+
+- **Rủi ro chính là ổ dữ liệu**, không phải C:. Ổ dữ liệu tự mở nhờ khoá nằm trong Windows cũ; xoá Windows cũ mà không có mã khôi phục là mất dữ liệu.
+- `bitlocker.rs` dùng WMI `Win32_EncryptableVolume` (không phụ thuộc ngôn ngữ). Không có ổ nào mang dấu `-FVE-FS-` thì không gọi WMI.
+- Ổ dữ liệu đang bảo vệ: `Plan::new` từ chối cho tới khi `--bitlocker-keys FILE` chứa mã đúng ID của ổ đó, hoặc ổ đã giải mã xong. File bị xoá hay USB bị rút ra thì lại chặn. Ổ chưa có mã khôi phục thì `save` tạo thêm một mã.
+- Không cho lưu mã vào ổ sẽ bị xoá hoặc ổ cũng đang bật BitLocker. Nơi sao lưu (Tab 2, tự khôi phục) cũng vậy.
+- Ổ đã bị khoá sẵn: chỉ cảnh báo. Ổ mã hoá nhưng không có khoá bảo vệ (Protection Off): Windows nào cũng mở được, không chặn.
+- Ổ cài: `DisableKeyProtectors` với DisableCount = 1 ngay trước khi sửa BCD, không giải mã. WinPE dừng trước khi xoá thì Windows cũ vào thẳng rồi tự bảo vệ lại. Huỷ hoặc chuẩn bị hỏng thì bật lại ngay (dấu `bitlocker-tam-ngung.txt` trong vùng tạm).
+- Tắt hẳn: bấm Dừng chỉ là thôi chờ, Windows vẫn giải mã tiếp.
+- File mã khôi phục là chữ thường, ai có file đều mở được ổ.
+
+Kiểm tra: `test-bitlocker.py sau-format|truoc-xoa|huy|mot-o` (C: và K: mã hoá thật, TPM ảo, Secure Boot), `test-bitlocker-gd.py` (bấm chuột trên giao diện). Chưa thử: máy thật, mã hoá thiết bị của Windows Home, ổ lớn giải mã nhiều giờ.

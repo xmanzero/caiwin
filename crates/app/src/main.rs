@@ -37,7 +37,7 @@ fn choice(ui: &MainWindow) -> Choice {
     }));
     Choice {
         iso: s.get_iso().into(), edition: s.get_edition_ids().row_data(s.get_edition() as usize).unwrap_or(1) as u32, target: s.get_target().into(), stage: s.get_stage().into(), keep: s.get_keep(),
-        drivers: s.get_drivers().into(), driver_dir: s.get_driver_dir().into(),
+        drivers: s.get_drivers().into(), driver_dir: s.get_driver_dir().into(), keys: s.get_keys().into(),
         pc: s.get_pc().into(), user: s.get_user().into(), password: s.get_password().into(), no_encrypt: s.get_no_encrypt(), pick: pick.join(","), copy, copy_to: s.get_copy_to().into(), auto_copy: s.get_auto_copy(),
     }
 }
@@ -120,11 +120,20 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = send.send(task(choice(&ui)));
     }};
     s.on_backup({ let begin = begin.clone(); move || begin("Đang sao lưu", &Task::Backup) });
-    s.on_restore({ let weak = ui.as_weak(); move || {
+    s.on_restore({ let (weak, begin) = (ui.as_weak(), begin.clone()); move || {
         let Some(ui) = weak.upgrade() else { return };
         let Some(d) = rfd::FileDialog::new().set_title("Chọn bản sao lưu, trong thư mục CaiWin-SaoLuu").set_parent(&ui.window().window_handle()).pick_folder() else { return };
         begin("Đang khôi phục", &|_| Task::Restore(d.clone()));
     }});
+    s.on_save_keys({ let (weak, send) = (ui.as_weak(), send.clone()); move || {
+        let Some(ui) = weak.upgrade() else { return };
+        // CAIWIN_MA: để thử giao diện tự động.
+        let dir = std::env::var("CAIWIN_MA").ok().map(Into::into).or_else(|| rfd::FileDialog::new().set_title("Chọn nơi lưu mã khôi phục: USB hoặc ổ không mã hoá").set_parent(&ui.window().window_handle()).pick_folder());
+        let Some(dir) = dir else { return };
+        ui.global::<S>().set_busy(true);
+        let _ = send.send(Task::SaveKeys(dir, choice(&ui)));
+    }});
+    s.on_decrypt({ let begin = begin.clone(); move |l| if let Some(l) = l.chars().next() { begin("Đang tắt BitLocker", &|c| Task::Decrypt(l, c)) } });
     s.on_office_changed({ let (weak, refresh) = (ui.as_weak(), refresh.clone()); move || {
         if let Some(ui) = weak.upgrade() { work::office_parts(&ui.global::<S>()); }
         refresh();

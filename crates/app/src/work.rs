@@ -2,7 +2,7 @@
 use crate::{DiskRow, DriveRow, Item, MainWindow, PartRow, S};
 use caiwin_core::catalog::OFFICE_DEFAULT;
 use caiwin_core::unattend::{AFTER, FINISH, Unattend, check_names};
-use caiwin_setup::{backup::{self, Group}, drivers::{self, Keep}, prepare::{self, Opt, Plan}, store};
+use caiwin_setup::{backup::{self, Group}, bitlocker, drivers::{self, Keep}, prepare::{self, Opt, Plan}, store};
 use caiwin_winsys::{disk, machine, volume};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use std::{path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc::Receiver}};
@@ -11,6 +11,8 @@ use std::{path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc::Recei
 pub struct Choice {
     pub iso: String, pub edition: u32, pub target: String, pub stage: String, pub keep: bool,
     pub drivers: String, pub driver_dir: String,
+    /// File mã khôi phục BitLocker đã lưu.
+    pub keys: String,
     pub pc: String, pub user: String, pub password: String, pub no_encrypt: bool,
     /// Các mã đã chọn ở Tab 3.
     pub pick: String,
@@ -18,7 +20,7 @@ pub struct Choice {
     pub copy: Vec<String>, pub copy_to: String, pub auto_copy: bool,
 }
 
-pub enum Task { Machine(Choice), Open(Choice), Check(Choice), Prepare(Choice), Download(Choice), Windows(String, Choice), Backup(Choice), Restore(PathBuf), Cancel, Reboot, Quit }
+pub enum Task { Machine(Choice), Open(Choice), Check(Choice), Prepare(Choice), Download(Choice), Windows(String, Choice), SaveKeys(PathBuf, Choice), Decrypt(char, Choice), Backup(Choice), Restore(PathBuf), Cancel, Reboot, Quit }
 
 impl Choice {
     fn options(&self) -> Opt {
@@ -26,6 +28,7 @@ impl Choice {
         o.insert("index".into(), self.edition.to_string());
         o.insert("pick".into(), self.pick.clone());
         if !self.driver_dir.is_empty() { o.insert("driver-dir".into(), self.driver_dir.clone()); }
+        if !self.keys.is_empty() { o.insert("bitlocker-keys".into(), self.keys.clone()); }
         if self.keep && self.stage == "new" { o.insert("keep-stage".into(), "yes".into()); }
         o
     }
@@ -89,6 +92,24 @@ pub fn run(tasks: Receiver<Task>, ui: Weak<MainWindow>, stop: Arc<AtomicBool>) {
                     Err(e) => { fail_as(&ui, "Chưa tải được bộ cài", e); check(&ui, c); }
                 }
                 windows(&ui);
+            }
+            Task::SaveKeys(dir, mut c) => {
+                match bitlocker::save(&dir, c.target.chars().next().unwrap_or('C')) {
+                    Ok(f) => {
+                        c.keys = f.to_string_lossy().into_owned();
+                        let text = c.keys.clone();
+                        show(&ui, move |s| { s.set_keys(text.as_str().into()); s.set_title("Đã lưu mã khôi phục".into()); s.set_message(format!("{text}\n\nCài xong, bấm đúp vào ổ bị khoá, chọn More options, Enter recovery key, rồi nhập 48 số trong file này. Giữ file cẩn thận: mất mã là mất dữ liệu trên ổ đó.").into()); s.set_dialog("info".into()); });
+                    }
+                    Err(e) => fail_as(&ui, "Chưa lưu được mã khôi phục", upper(e)),
+                }
+                check(&ui, c);
+            }
+            Task::Decrypt(l, c) => {
+                match bitlocker::decrypt(l, &|step, ratio| progress(&ui, &stop, step, ratio)) {
+                    Ok(()) => show(&ui, move |s| { s.set_title("Đã tắt BitLocker".into()); s.set_message(format!("Ổ {l}: không còn mã hoá. Cài xong Windows là dùng được ngay.").into()); s.set_dialog("info".into()); }),
+                    Err(e) => fail_as(&ui, "Chưa tắt xong BitLocker", upper(e)),
+                }
+                check(&ui, c);
             }
             Task::Cancel => match prepare::pending().ok_or("không còn lần cài nào đang chờ".to_string()).and_then(|l| prepare::cancel(&[("stage".to_owned(), l.to_string())].into())) {
                 Ok(m) => show(&ui, move |s| { s.set_title("Đã huỷ".into()); s.set_message(m.into()); s.set_dialog("info".into()); s.invoke_changed(); }),
@@ -251,7 +272,12 @@ fn open(ui: &Weak<MainWindow>, mut c: Choice) {
             scan(ui, &mut c);
             check(ui, c);
         }
-        Err(e) => show(ui, move |s| { s.set_editions(model(vec![])); s.set_busy(false); s.set_problem(format!("Không đọc được bộ cài: {e}").into()); }),
+        Err(e) => {
+            show(ui, |s| s.set_editions(model(vec![])));
+            // Vẫn hiện các ổ trong máy; lỗi của bộ cài nói sau cùng.
+            check(ui, c);
+            show(ui, move |s| s.set_problem(format!("Không đọc được bộ cài: {e}").into()));
+        }
     }
 }
 
@@ -284,6 +310,12 @@ fn check(ui: &Weak<MainWindow>, mut c: Choice) {
     let mut opt = c.options();
     let need = if c.iso.is_empty() { Ok(0) } else { prepare::need(&opt) };
     let rows = prepare::drives(&opt);
+    let locks = bitlocker::drives();
+    let secret: Vec<_> = locks.as_ref().map(|l| bitlocker::others(l, target)).unwrap_or_default().into_iter().map(|d| {
+        let (note, can) = match d.state() { bitlocker::State::Locked => ("Đang bị khoá sẵn. Muốn giữ dữ liệu thì mở khoá trong Explorer trước".into(), false), bitlocker::State::Decrypting(n) => (format!("Đang giải mã, xong {n}%"), true), _ => ("Đang bật".to_string(), d.name().len() == 2) };
+        DriveRow { letter: d.name().into(), detail: note.into(), reason: if can { "" } else { "-" }.into() }
+    }).collect();
+    let locked_copy = c.auto_copy && secret.iter().any(|d| !c.copy_to.is_empty() && c.copy_to.to_uppercase().starts_with(d.letter.as_str()));
     let bitlocker = rows.as_ref().ok().and_then(|d| d.iter().find(|d| d.target)).map_or("Không rõ", |d| if d.bitlocker { "Đang bật" } else { "Đang tắt" });
     let size = *need.as_ref().unwrap_or(&0);
     let list = rows.as_ref().map(|d| d.iter().map(|d| (d.letter, d.free, d.problem(size))).collect::<Vec<_>>()).unwrap_or_default();
@@ -298,25 +330,26 @@ fn check(ui: &Weak<MainWindow>, mut c: Choice) {
         else if let Err(e) = &rows { Err(e.clone()) }
         else if let Some(why) = copying.filter(|_| c.auto_copy) { Err(format!("Mục Sao lưu: {why}")) }
         else if c.auto_copy && c.copy_to.is_empty() { Err("Chọn nơi lưu ở mục Sao lưu, hoặc tắt sao lưu trước khi cài".into()) }
+        else if locked_copy { Err("Nơi sao lưu nằm trên ổ bật BitLocker, Windows mới không tự mở được. Hãy chọn ổ khác hoặc USB".into()) }
         else if c.stage.is_empty() { Err("Chọn nơi chứa file cài ở mục 3".into()) }
-        else { Plan::new(&opt).map(|p| (summary(&c, &p), p.source_lost())) };
+        else { Plan::new(&opt).map(|p| (summary(&c, &p), p.source_lost(), p.bitlocker().join(" "))) };
     let drives: Vec<_> = list.into_iter().filter(|(l, ..)| *l != target).map(|(l, free, p)| DriveRow { letter: l.to_string().into(), detail: format!("Trống {}", gb(free)).into(), reason: p.unwrap_or_default().into() }).collect();
-    let warn_bitlocker = bitlocker == "Đang bật";
     show(ui, move |s| {
         s.set_disks(model(disks(target)));
         s.set_drives(model(drives));
         s.set_bitlocker(bitlocker.into());
+        s.set_secret(model(secret));
         s.set_need(if size == 0 { String::new() } else { gb(size) }.into());
         s.set_stage(c.stage.into());
         let mut warnings = Vec::new();
         match result {
-            Ok((summary, lost)) => {
+            Ok((summary, lost, notes)) => {
+                if !notes.is_empty() { warnings.push(notes); }
                 if lost { warnings.push(format!("File ISO đang nằm trên ổ {target}:, file này sẽ mất sau khi cài.")); }
                 s.set_summary(summary.into()); s.set_problem("".into());
             }
             Err(e) => s.set_problem(upper(e).into()),
         }
-        if warn_bitlocker { warnings.push(format!("Ổ {target}: đang bật BitLocker.")); }
         s.set_warning(warnings.join(" ").into());
         s.set_busy(false);
     });

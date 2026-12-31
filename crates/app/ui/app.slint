@@ -109,6 +109,21 @@ component Install inherits HorizontalLayout {
                 }
             }
         }
+        if S.secret.length > 0: Card {
+            title: "Ổ dữ liệu có BitLocker";
+            Text { text: "Xoá ổ " + S.target + ": xong, các ổ này sẽ bị khoá. Lưu mã khôi phục để mở lại, hoặc tắt BitLocker trước (có thể mất hàng giờ)."; font-size: 13px; color: C.ink; wrap: word-wrap; }
+            for d in S.secret: HorizontalLayout {
+                spacing: 8px;
+                Text { text: d.letter.character-count == 2 ? "Ổ " + d.letter : "Ổ không có ký tự"; font-size: 14px; font-weight: 700; color: C.ink; vertical-alignment: center; horizontal-stretch: 0; }
+                Text { text: d.detail; font-size: 13px; color: C.soft; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                if d.reason == "": Btn { text: "Tắt BitLocker"; enabled: !S.busy; clicked => { S.decrypt(d.letter); } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Btn { text: "Lưu mã khôi phục"; enabled: !S.busy; clicked => { S.save-keys(); } }
+                Text { text: S.keys == "" ? "Chưa lưu" : "Đã lưu: " + S.keys; font-size: 12px; color: S.keys == "" ? C.amber : C.soft; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            }
+        }
         Card {
             title: "3. Nơi chứa file cài"; hint: S.need == "" ? "" : "Cần khoảng " + S.need;
             for d in S.drives: Pick { round: true; text: "Ổ " + d.letter + ":"; detail: d.detail; reason: d.reason; on: S.stage == d.letter && d.reason == ""; clicked => { S.stage = d.letter; S.changed(); } }
@@ -263,6 +278,9 @@ export global S {
     in-out property <string> drivers: "all";
     in-out property <string> driver-size;
     in-out property <string> driver-dir;
+    // Ổ dữ liệu có BitLocker. letter dạng "E:"; reason khác rỗng thì không tắt được từ đây.
+    in-out property <[DriveRow]> secret; in-out property <string> keys;
+    callback save-keys(); callback decrypt(string);
     in-out property <string> pc;
     in-out property <string> user: "Admin";
     in-out property <string> password;

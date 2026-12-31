@@ -1,4 +1,4 @@
-use crate::{backup, drivers::{self, Keep}, stage::{self, Created}, store};
+use crate::{backup, bitlocker, drivers::{self, Keep}, stage::{self, Created}, store};
 use caiwin_core::{catalog::{CHOSEN_FILE, Catalog, Install, PAYLOAD_DIR}, disk::{Partition, PartitionRef, locate}, drive::Drive, job::{AFTER_DIR, DriveLetter, Image, JOB_VERSION, Job, Phase, STAGE_DIR, State, TempStage}};
 use caiwin_image::{iso::Iso, wim::Wim};
 use caiwin_winsys::{disk, machine, volume};
@@ -32,6 +32,8 @@ pub struct Plan {
     need: u64, files: u64, free: u64,
     /// Phần mềm, tuỳ chỉnh, ứng dụng rác đã chọn ở Tab 3, và dung lượng ước tính của bộ cài.
     chosen: Catalog, payload: u64,
+    /// Điều người dùng cần biết về BitLocker.
+    bitlocker: Vec<String>,
 }
 
 /// --pick: các mã trong danh mục, cách nhau bằng dấu phẩy.
@@ -241,8 +243,22 @@ impl Plan {
         let need = if stage_letter.is_none() { need + SPARE } else { need };
         let free = volume::free_bytes(&format!("{disk}:\\")).map_err(|e| e.to_string())?;
         if free < need + download + if stage_letter.is_none() { 2 * SPARE } else { 0 } { return Err(format!("ổ {disk}: cần {} MB, chỉ trống {} MB", (need + download) >> 20, free >> 20)); }
+        let locks = bitlocker::drives()?;
+        let keys = opt.get("bitlocker-keys").map(PathBuf::from);
+        if keys.as_deref().is_some_and(|k| on_drive(k, target_letter)) { return Err(format!("file mã khôi phục đang nằm trên ổ {target_letter}:, ổ này sẽ bị xoá")); }
+        if let Some(why) = bitlocker::problem(&locks, target_letter, keys.as_deref()) { return Err(why); }
+        // Bản sao lưu nằm trên ổ sẽ bị khoá thì Windows mới không tự khôi phục được.
+        if let Some(d) = opt.get("restore").and_then(|r| locks.iter().find(|d| d.state() != bitlocker::State::Free && ('A'..='Z').any(|l| d.is(l) && on_drive(Path::new(r), l)))) { return Err(format!("bản sao lưu nằm trên ổ {} đang bật BitLocker, Windows mới không tự mở được. Hãy lưu sang ổ khác", d.name())); }
+        let mut notes = Vec::new();
+        if locks.iter().any(|d| d.is(target_letter) && d.state() == bitlocker::State::Protected) { notes.push(format!("BitLocker ổ {target_letter}: được tạm ngưng để cài.")); }
+        for d in bitlocker::others(&locks, target_letter) {
+            notes.push(match (d.state(), &keys) {
+                (bitlocker::State::Protected, Some(k)) => format!("Cài xong, ổ {} sẽ bị khoá. Mở bằng mã trong {}.", d.name(), k.display()),
+                _ => format!("Ổ {} đang bị khoá sẵn. Không có mã khôi phục thì cài xong vẫn không mở được.", d.name()),
+            });
+        }
         let source_lost = opt.get("iso").or(opt.get("image")).is_some_and(|p| Path::new(p).canonicalize().is_ok_and(|p| on_drive(&p, target_letter)));
-        Ok(Self { target_letter, stage_letter, keep_stage, source_lost, target, boot, source, index, edition, agent, unattend, keep, extra, need, files, free, chosen, payload })
+        Ok(Self { target_letter, stage_letter, keep_stage, source_lost, target, boot, source, index, edition, agent, unattend, keep, extra, need, files, free, chosen, payload, bitlocker: notes })
     }
 
     /// Mọi bước đều có thể huỷ; hẹn khởi động là bước cuối cùng.
@@ -259,11 +275,16 @@ impl Plan {
             let Created { letter, target, stage } = stage::create(&self.target, self.target_letter, need.div_ceil(1 << 20))?;
             report(&format!("Đã tạo vùng tạm {letter}: ({} MB lấy từ ổ {}:)", stage.shrunk_mb, self.target_letter), 0.0);
             return self.fill(letter, &target, Some(&stage), payload, report).map(|_| letter).map_err(|e| {
+                let e = self.resumed(letter, e);
                 match remove_boot(&stage_dir(letter)).and_then(|_| stage::remove(&target.reference, &stage)) { Ok(()) => format!("{e}. Đã trả lại ổ {}: như cũ", self.target_letter), Err(b) => format!("{e}; {b}") }
             });
         };
         others(Some(letter))?;
-        self.fill(letter, &self.target, None, payload, report).map(|_| letter)
+        self.fill(letter, &self.target, None, payload, report).map(|_| letter).map_err(|e| self.resumed(letter, e))
+    }
+
+    fn resumed(&self, stage: char, e: String) -> String {
+        match bitlocker::resume(&stage_dir(stage)) { Ok(()) => e, Err(b) => format!("{e}; {b}") }
     }
 
     fn fill(&self, letter: char, target: &Partition, temp: Option<&TempStage>, payload: u64, report: Report) -> Step {
@@ -330,6 +351,7 @@ impl Plan {
             carry = ["caiwin.exe", CHOSEN_FILE, PAYLOAD_DIR].map(String::from).to_vec();
         }
 
+        bitlocker::suspend(self.target_letter, &dir)?;
         let entry = add_boot(&dir, letter)?;
         let id = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos().to_string();
         let job = Job {
@@ -354,6 +376,7 @@ impl Plan {
     pub fn target_size(&self) -> u64 { self.target.reference.size }
     pub fn chosen(&self) -> &Catalog { &self.chosen }
     pub fn source_lost(&self) -> bool { self.source_lost }
+    pub fn bitlocker(&self) -> &[String] { &self.bitlocker }
 }
 
 /// Dung lượng cần cho file cài và driver, để giao diện so với từng ổ trước khi người dùng chọn ổ.
@@ -372,6 +395,7 @@ impl fmt::Display for Plan {
         if self.boot.reference == self.target.reference { writeln!(f, "Khởi động: {kind}, file khởi động nằm chung ổ {}:", self.target_letter)?; } else { writeln!(f, "Khởi động: {kind}, phân vùng {} MB, đĩa {}", self.boot.reference.size >> 20, self.boot.disk_number)?; }
         writeln!(f, "File cài: {} (bản số {}: {})", self.source.image.display(), self.index, self.edition)?;
         if self.source_lost { writeln!(f, "CHÚ Ý: file bộ cài đang nằm trên ổ {}:, file này sẽ mất sau khi cài", self.target_letter)?; }
+        for n in &self.bitlocker { writeln!(f, "CHÚ Ý: {n}")?; }
         writeln!(f, "Driver: {}{}", self.keep.label(), self.extra.as_ref().map(|d| format!(", thêm {}", d.display())).unwrap_or_default())?;
         if !self.chosen.is_empty() { writeln!(f, "Sau khi cài: {} phần mềm, {} tuỳ chỉnh, gỡ {} ứng dụng, khôi phục {} mục", self.chosen.apps.len() + self.chosen.office.len(), self.chosen.tweaks.len(), self.chosen.bloat.len(), self.chosen.restore.as_ref().map_or(0, |r| r.items.len()))?; }
         match self.stage_letter {
@@ -463,6 +487,7 @@ pub fn cancel(opt: &Opt) -> Step<String> {
     let dir = stage_dir(letter(opt, "stage")?);
     remove_boot(&dir)?;
     for f in ["job.json", "state.json"] { remove(&dir.join(f))?; }
+    bitlocker::resume(&dir)?;
     Ok(if stage::remove_marked(&dir)? { "Đã huỷ, đã xoá vùng tạm và trả lại dung lượng".into() } else { format!("Đã huỷ. File cài vẫn còn trong {}", dir.display()) })
 }
 

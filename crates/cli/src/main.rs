@@ -8,6 +8,9 @@
 //!       --stage new: tạo ổ cài đặt bằng cách thu nhỏ ổ sẽ cài Windows. Cài xong tự xoá và trả lại dung lượng,
 //!                    trừ khi có --keep-stage yes
 //!       caiwin-cli drives --target C   các ổ có thể chứa file cài, kèm lý do nếu không dùng được
+//!       caiwin-cli bitlocker [--save THU-MUC | --decrypt E] [--target C]
+//!                    ổ dữ liệu đang bật BitLocker: lưu mã khôi phục, hoặc tắt hẳn. Lưu rồi thì thêm
+//!                    --bitlocker-keys FILE vào plan, prepare
 //!       caiwin-cli cancel --stage D
 //!       --pick MA,MA,...   phần mềm, tuỳ chỉnh, ứng dụng rác trong danh-muc.json, làm ngay sau khi cài Windows
 //!                          Office: ltsc2024:Word+Excel+Outlook (không ghi thì cài Word, Excel, PowerPoint)
@@ -20,7 +23,7 @@
 //!       (prepare --restore THU-MUC-SAO-LUU: tự khôi phục vào Windows mới)
 //!       caiwin-cli sau-cai   (chạy từ ProgramData\CaiWin, trong Windows mới)
 //!       caiwin-cli finish   (chạy từ ProgramData\CaiWin, trong Windows mới)
-use caiwin_setup::{after, backup, prepare, store};
+use caiwin_setup::{after, backup, bitlocker, prepare, store};
 use std::{cell::RefCell, collections::HashMap, process::ExitCode};
 
 fn run() -> Result<(), String> {
@@ -43,6 +46,13 @@ fn run() -> Result<(), String> {
         "drives" => prepare::drives(&opt).map(|all| for d in all {
             println!("{}:  trống {:.1} GB  {}", d.letter, d.free as f64 / (1u64 << 30) as f64, d.problem(0).unwrap_or("dùng được".into()));
         }),
+        "bitlocker" => {
+            let letter = |k: &str| opt.get(k).and_then(|v| v.chars().next()).map(|c| c.to_ascii_uppercase());
+            let target = letter("target").unwrap_or('C');
+            if let Some(dir) = opt.get("save") { println!("{}", bitlocker::save(std::path::Path::new(dir), target)?.display()); }
+            if let Some(l) = letter("decrypt") { bitlocker::decrypt(l, &|_, _| true)?; }
+            for d in bitlocker::drives()? { println!("{}  {:?}", d.name(), d.state()); }
+            Ok(()) }
         "windows" => { let c = store::catalog()?;
             let Some(id) = opt.get("id") else { for w in &c.windows { println!("{:<12} {} ({} MB){}", w.id, w.name, w.mb, if store::windows_file(w)?.is_file() { "  (có trong kho)" } else { "" }); } return Ok(()) };
             let last = RefCell::new(String::new());
