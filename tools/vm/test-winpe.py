@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Khởi động vào WinPE bằng USB, chạy caiwin từ ổ USB và cài thẳng, không dùng vùng tạm.
-Dùng: test-winpe.py part|part-hen|disk     DIA=|-mbr|-mbr1  BO=w10.esd|w11.esd|iso  KIT=thư mục chứa file chạy
+Dùng: test-winpe.py part|part-hen|part-bl|disk     DIA=|-mbr|-mbr1  BO=w10.esd|w11.esd|iso  KIT=thư mục chứa file chạy
 part: chỉ xoá phân vùng Windows cũ (có driver virtio để kiểm tra lấy lại driver).
-part-hen: như part, nhưng Windows cũ đã hẹn một lần cài lại chưa chạy.   disk: xoá cả ổ."""
+part-hen: như part, nhưng Windows cũ đã hẹn một lần cài lại chưa chạy.   part-bl: ổ C: cũ đang khoá BitLocker.   disk: xoá cả ổ."""
 import os, re, subprocess, sys, time
 import vmlib
 from vmlib import BASE, DIA, ROOT, STAGE_OFF, STAGE_SIZE, VM
@@ -45,7 +45,7 @@ if os.path.exists(kit): os.unlink(kit)
 subprocess.run(f"truncate -s 8G {kit}.raw && sgdisk -n 1:2048:{(KIT_OFF + KIT_SIZE) // 512 - 1} -t 1:0700 {kit}.raw >/dev/null && qemu-img convert -O qcow2 {kit}.raw {kit} && rm {kit}.raw", shell=True, check=True)
 srcdisk = f"{ROOT}/tmpb/{'iso-disk' if src == 'iso' else 'nguon2' if 'h2' in src else 'nguon'}.raw"
 usb = lambda n, f, fmt, opt="": ["-drive", f"file={f},format={fmt},if=none,id={n}{opt}", "-device", f"usb-storage,drive={n},serial={n.upper()}"]
-base = BASE if kind == "part-hen" or DIA else f"{ROOT}/base-virtio"
+base = BASE if kind in ("part-hen", "part-bl") or DIA else f"{ROOT}/base-virtio"
 vm = VM(name, base=base, extra=["-device", "qemu-xhci", *usb("kit", kit, "qcow2"), *usb("nguon", srcdisk, "raw", ",snapshot=on")])
 subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", f"{ROOT}/pe/boot-trong.img", "-F", "raw", vm.d + "/boot.qcow2"], check=True)
 def on_kit(mode, *cmd):
@@ -66,6 +66,11 @@ try:
         cmd = "@echo off\ncd /d %1\\CaiWin.tmp\nif exist test.done exit /b\necho x> test.done\nfor %%d in (E F G H I) do if exist %%d:\\w10.esd set NG=%%d:\\w10.esd\nfor %%d in (E F G H I) do if exist %%d:\\kit.cmd set K=%%d:\n%K%\\caiwin-cli.exe prepare --target C --stage E --iso %NG% --index 9 --drivers none > hen.txt 2>&1\necho [caiwin] hen-xong>> caiwin.log\nshutdown /s /t 3\n"
         open(vm.d + "/test.cmd", "w", newline="\r\n").write(cmd); vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", vm.d + "/test.cmd", "CaiWin.tmp/test.cmd")
         vm.start(pe=False); vm.wait(1500, until="hen-xong"); vm.wait(60); vm.power_cut(); print(vm.read("CaiWin.tmp/hen.txt")); checks["da hen cai lai"] = "SAN SANG" in vm.read("CaiWin.tmp/hen.txt")
+    if kind == "part-bl":
+        ps = "Enable-BitLocker C: -TpmProtector -UsedSpaceOnly -SkipHardwareTest; while ((Get-BitLockerVolume C:).VolumeStatus -ne 'FullyEncrypted') { Start-Sleep 3 }; 'C ' + (Get-BitLockerVolume C:).ProtectionStatus"
+        cmd = f'@echo off\ncd /d %1\\CaiWin.tmp\nif exist test.done exit /b\necho x> test.done\npowershell -NoProfile -Command "{ps}" > hen.txt 2>&1\necho [caiwin] hen-xong>> caiwin.log\nshutdown /s /t 3\n'
+        open(vm.d + "/test.cmd", "w", newline="\r\n").write(cmd); vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", vm.d + "/test.cmd", "CaiWin.tmp/test.cmd")
+        vm.start(pe=False); vm.wait(900, until="hen-xong"); vm.wait(60); vm.power_cut(); checks["C: da khoa BitLocker"] = "C On" in vm.read("CaiWin.tmp/hen.txt")
     for _ in range(4):
         vm._launch(pe=True); end = time.time() + 90
         while time.time() < end and "start" not in cat("nhat-ky.txt"): time.sleep(4)
@@ -80,6 +85,7 @@ try:
     if kind != "disk":
         checks["bang phan vung y nguyen"] = old == vm.parts(); checks["o khac nguyen ven"] = vm.decoy_ok()
     if kind == "part-hen": checks["khong con muc cai cu"] = "caiwin" not in cat("bcd.txt").lower() and "bootsequence" not in cat("bcd.txt").lower() and vm.read("CaiWin.tmp/job.json", *vmlib_decoy) == "" != vm.read("CaiWin.tmp/job-cu.json", *vmlib_decoy)
+    if kind == "part-bl": checks["bao mat du lieu ma hoa"] = "BitLocker" in part.get("cai", "")
     if not checks["cai"]: raise SystemExit(1)
     vm.extra = vm.extra[:2]; vm.start(pe=False)
     new = win if kind != "disk" else max(vm.parts(), key=lambda p: p[1])
