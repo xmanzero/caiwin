@@ -367,12 +367,12 @@ Máy Gen 12 báo `job.json hỏng: unknown field drivers`: `caiwin.exe` được
 
 ## 20. Tải bộ cài Windows (31/12/2026)
 
-- Nguồn: file `.esd` trên máy chủ Microsoft (`dl.delivery.mp.microsoft.com`), lấy từ danh mục chính thức của Media Creation Tool. Có Windows 11 26H2 (6,2 GB) và Windows 10 22H2 (4,2 GB), tiếng Anh, 64-bit. Danh mục của Microsoft không có bản tiếng Việt.
+- Nguồn: file `.esd` trên máy chủ Microsoft (`dl.delivery.mp.microsoft.com`), lấy từ danh mục chính thức của Media Creation Tool. Có Windows 11 26H2, 25H2, 24H2, 23H2 và Windows 10 22H2, tiếng Anh, 64-bit. Danh mục từng đời: 25H2 ở Download Center id 108396; 24H2 ở fwlink 2156292; 23H2 ở `products_win11_20231208.cab`. Danh mục 23H2 và 24H2 chỉ có SHA-1, đã đối chiếu rồi mới tính SHA-256. Danh mục của Microsoft không có bản tiếng Việt.
 - Danh sách `windows` trong `danh-muc.json`: `id, name, note, file, url, sha256, mb`. Thêm bộ cài riêng (`.iso` hoặc `.esd`) đặt trên máy chủ của tiệm chỉ cần thêm một dòng. Link được là `http` vì **bắt buộc có SHA-256**; Microsoft chỉ cho tải mấy file này qua `http`.
 - Tải vào `kho\windows` cạnh chương trình bằng 16 kết nối, tên tạm `.dang-tai`, SHA-256 khớp mới đổi thành tên thật. Dừng, mất mạng, sai mã thì xoá file dở; không tải tiếp phần dang dở. Dòng lệnh: `caiwin-cli windows --id w11-26h2`.
 - `.esd` gồm nhiều image: 1 là file của bộ cài (`boot.sdi`, .NET 3.5), 2-3 là WinPE, từ 4 là các bản Windows. caiwin tách image 3 thành `boot.wim` nén LZX, vì trình khởi động không đọc được kiểu nén LZMS của `.esd`. File `.esd` không kèm WinPE thì từ chối.
 - Danh sách phiên bản ẩn các image không phải Windows, nên số thứ tự image không còn bằng vị trí trong danh sách (`edition-ids`).
-- Windows 10 22H2 hiện là "build 19041" vì Microsoft ghi vậy trong file; cài xong là 19045.
+- Windows 10 22H2 hiện là "build 19041", Windows 11 23H2 là "build 22621" vì Microsoft ghi vậy trong file; cài xong là 19045 và 22631.
 - Windows 11 24H2 trở đi không khởi động được trên CPU thiếu SSE4.2, nên caiwin chặn trước.
 - Microsoft ra bản mới thì phải sửa `url`, `sha256` trong danh mục; link cũ có thể bị gỡ.
 

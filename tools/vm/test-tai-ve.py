@@ -80,14 +80,14 @@ try:
     at = lambda x, y: click(vm, ox + x, oy + y)
     at(w - 160, 65); time.sleep(5); vm.shot("1-mo")
     menu = lambda row: (at(*DL), time.sleep(2), vm.shot("2-menu"), at(DL[0] - 100, 227 + 50 * row), time.sleep(1))
-    menu(1); checks["dang tai"] = bool(until(60, lambda: "curl=True" in last())); time.sleep(6); vm.shot("3-dang-tai")
+    menu(4); checks["dang tai"] = bool(until(60, lambda: "curl=True" in last())); time.sleep(6); vm.shot("3-dang-tai")
     im = Image.open(f"{vm.d}/3-dang-tai.png").convert("RGB")
     pts = [(x, y) for y in range(oy + h // 2 - 20, oy + h // 2 + 160) for x in range(ox + w // 2 + 100, ox + w // 2 + 280) if BLUE(im.getpixel((x, y)))]
     vm.say("nut dung", len(pts), last())
     lo = max(p[1] for p in pts); near = [p for p in pts if p[1] > lo - 14]; click(vm, sum(p[0] for p in near) // len(near), sum(p[1] for p in near) // len(near))
     checks["dung duoc, xoa file do"] = bool(until(30, lambda: last() == " curl=False")); time.sleep(2); vm.shot("4-da-dung")
     lo = pixels("tim", BLUE, (ox + w // 2, oy + h // 2, ox + w // 2 + 280, oy + h - 80)); vm.say("nut dong", lo); click(vm, *lo[:2]); time.sleep(3); vm.shot("5-dong")
-    menu(1); t0 = time.time(); checks["tai xong"] = bool(until(420, lambda: last().startswith("windows-10-22h2.esd"))); vm.say("tai het", int(time.time() - t0)); time.sleep(12); vm.shot("6-tai-xong")
+    menu(4); t0 = time.time(); checks["tai xong"] = bool(until(420, lambda: last().startswith("windows-10-22h2.esd"))); vm.say("tai het", int(time.time() - t0)); time.sleep(12); vm.shot("6-tai-xong")
     at(*DL); time.sleep(2); vm.shot("7-menu-co-san"); at(300, 660); time.sleep(1)
     # Thẻ 1 cao thêm dòng chọn bản: tìm nút tròn của ổ E: theo ảnh 6.
     at(44, 478 + 44); time.sleep(8); vm.shot("8-chon-o"); at(w - 74, h - 32); time.sleep(4); vm.shot("9-xac-nhan")

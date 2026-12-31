@@ -2,14 +2,14 @@
 """Cài lại từ trong Windows cũ, chỉ có một đĩa, rút điện giữa chừng. Cần base/win.qcow2.
 Dùng: test-reinstall.py truoc-xoa | sau-format | sau-boot
 ESD=1: dùng bộ cài nén kiểu ESD (tmpb/install.esd), như ISO của Media Creation Tool.
-NGUON=w11.esd | w10.esd: bộ cài tải từ Microsoft, để nguyên một file trên ổ thứ hai (tmpb/nguon.raw), chạy bằng --iso."""
+NGUON=w11.esd | w10.esd | w11-25h2.esd | w11-24h2.esd | w11-23h2.esd: bộ cài tải từ Microsoft, để nguyên một file trên ổ thứ hai (tmpb/nguon.raw, nguon2.raw), chạy bằng --iso."""
 import os, re, subprocess, sys, time
 from vmlib import BASE, ROOT, STAGE_OFF, STAGE_SIZE, VM
 
 CUT = {"truoc-xoa": "] start", "sau-format": "format-ok", "sau-boot": "boot-ok"}
-case = sys.argv[1]; src_esd = os.environ.get("NGUON", "")
-extra = ["-drive", f"file={ROOT}/tmpb/nguon.raw,format=raw,if=none,id=ng,snapshot=on", "-device", "nvme,serial=NGUON,drive=ng", "-device", "ide-cd,bus=ide.2"]  # thêm ổ CD trống: nó cũng giành ký tự if src_esd else []
-vm = VM(case + ("-esd" if os.environ.get("ESD") else "") + ("-" + src_esd[:3] if src_esd else ""), base=BASE, extra=extra); checks = {}
+case = sys.argv[1]; src_esd = os.environ.get("NGUON", ""); NG = "nguon2" if "h2" in src_esd else "nguon"
+extra = ["-drive", f"file={ROOT}/tmpb/{NG}.raw,format=raw,if=none,id=ng,snapshot=on", "-device", "nvme,serial=NGUON,drive=ng", "-device", "ide-cd,bus=ide.2"]  # thêm ổ CD trống: nó cũng giành ký tự if src_esd else []
+vm = VM(case + ("-esd" if os.environ.get("ESD") else "") + ("-" + src_esd[:-4] if src_esd else ""), base=BASE, extra=extra); checks = {}
 NEW = "] prepare ma="  # nhật ký của lần cài đầu nằm trước dòng này
 try:
     for src, dst in ((f"{ROOT}/pe/iso-files/sources/boot.wim", "pe.wim"), (f"{ROOT}/pe/iso-files/boot/boot.sdi", "pe.sdi"),
@@ -48,7 +48,7 @@ try:
     if src_esd:
         for f in ("ban.txt", "goi.txt", "tam.txt", "ban-moi.txt"): print("---", f); print(vm.read("CaiWin.tmp/" + f))
         checks["goi .NET lay tu esd"] = "netfx3" in vm.read("CaiWin.tmp/goi.txt").lower()
-        checks["dung ban Windows"] = {"w11": "10.0.26300", "w10": "10.0.19045"}[src_esd[:3]] in vm.read("CaiWin.tmp/ban-moi.txt")
+        checks["dung ban Windows"] = {"w11": "10.0.26300", "w10": "10.0.19045", "w11-25h2": "10.0.26200", "w11-24h2": "10.0.26100", "w11-23h2": "10.0.22631"}[src_esd[:-4]] in vm.read("CaiWin.tmp/ban-moi.txt")
     checks["phan vung moi nguyen ven"] = vm.decoy_ok()
 finally:
     vm.close()
