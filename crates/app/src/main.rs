@@ -187,7 +187,7 @@ fn main() -> Result<(), slint::PlatformError> {
     if let Ok(dir) = std::env::var("CAIWIN_SAOLUU") { s.set_copy_to(dir.into()); s.set_auto_copy(true); }
     // Chỉ để thử giao diện: giá trị là mã ổ do "caiwin-cli disks" in ra.
     if let Ok(disk) = std::env::var("CAIWIN_KHAC") { s.set_other(true); s.set_disk(disk.into()); }
-    if caiwin_winsys::machine::is_winpe() { s.set_pe(true); s.set_bios(caiwin_winsys::machine::is_bios()); }
+    if caiwin_winsys::machine::is_winpe() { s.set_pe(true); s.set_bios(caiwin_winsys::machine::is_bios()); ui.window().set_maximized(true); } // màn hình WinPE thường nhỏ
     s.set_busy(true);
     let _ = send.send(Task::Machine(choice(&ui)));
     if let Ok(dir) = std::env::var("CAIWIN_ANH") { capture(&ui, dir); }

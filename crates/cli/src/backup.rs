@@ -239,7 +239,7 @@ fn copy_file(from: &Path, raw: bool, to: &Path, tick: &mut dyn FnMut(u64) -> boo
     let to = &file::exact(to);
     let mut input = file::open(from, raw).map_err(err)?;
     let meta = input.metadata().map_err(err)?;
-    fs::create_dir_all(to.parent().unwrap_or(to)).map_err(err)?;
+    fs::create_dir_all(to.parent().unwrap_or(to)).map_err(|e| format!("ghi {}: {e}", to.display()))?;
     let mut temp = to.as_os_str().to_owned();
     temp.push(".caiwin-tam");
     let temp = PathBuf::from(temp);
@@ -381,7 +381,11 @@ pub fn backup(from: &Origin, dest: &Path, ids: &[&str], report: Report) -> Step<
     match work() {
         Ok(m) => Ok((dir, m)),
         // Bản dở dang do chính lần chạy này tạo ra.
-        Err(e) => { let _ = fs::remove_dir_all(&dir); let _ = fs::remove_dir(dest.join(ROOT)); Err(e) }
+        Err(e) => {
+            let _ = fs::remove_dir_all(&dir); let _ = fs::remove_dir(dest.join(ROOT));
+            let root = root_of(dest);
+            Err(if Path::new(&root).is_dir() { e } else { format!("ổ lưu {root} bị rút hoặc mất kết nối. Dữ liệu cũ vẫn còn nguyên. Hãy cắm lại ổ rồi làm lại từ đầu") })
+        }
     }
 }
 

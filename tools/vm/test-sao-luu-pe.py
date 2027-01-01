@@ -179,6 +179,7 @@ try:
     vm.start(pe=False); checks["tao du lieu"] = vm.wait(600, until="tao-xong"); vm.wait(120); vm.power_cut()
     print(vm.read("CaiWin.tmp/sl.txt"), vm.read("CaiWin.tmp/onedrive.txt"))
     want = {l.split("\t")[1]: l.split("\t")[0] for l in vm.read("CaiWin.tmp/goc.txt").replace("\r", "").splitlines()}; checks["du file mau"] = len(want) == 18
+    if os.environ.get("CHI_TAO"): raise SystemExit(0)  # chỉ tạo đĩa mẫu để thử tay
     if kind == "hong":
         esp = min(old); print(vm.on_part(esp[0], esp[1], "rw", "mkfs.vfat", "-F", "32", "@"))
         print(vm.on_part(win[0], win[1], "rw", "bash", "-c", 'm=$(mktemp -d); ntfs-3g "$0" $m && for f in ntoskrnl.exe winload.efi config/SOFTWARE; do head -c 65536 /dev/zero > $m/Windows/System32/$f; done; ls -l $m/Windows/System32/ntoskrnl.exe; umount $m; rmdir $m', "@"))
@@ -201,7 +202,7 @@ try:
         checks["C: da khoa"] = "bl On" in vm.read("CaiWin.tmp/sl.txt"); checks["con khoa thi bao"] = "ma=1" in part.get("con-khoa", "") and "BitLocker" in part.get("con-khoa", "")
         checks["ma sai khong mo"] = "ma=1" in part.get("mo-sai", ""); checks["ma dung mo duoc"] = "ma=0" in part.get("mo-dung", "")
     if kind == "rut":
-        checks["rut o thi bao loi"] = "ma=1" in part.get("rut", "") and "SAO LUU XONG" not in part.get("rut", "")
+        checks["rut o thi bao loi"] = "ma=1" in part.get("rut", "") and "bị rút hoặc mất kết nối" in part.get("rut", "")
         checks["ban do dang khong dung de cai duoc"] = "ma=1" in part.get("cai", "") and "XONG" not in part.get("cai", "") and re.search(r"cam-lai=\w:", cat("nhat-ky.txt")) is not None
     checks["sao luu"] = "SAO LUU XONG" in part.get("tat-ca", "") and ("thiếu 0," in part.get("tat-ca", "")) == (kind != "hong-reg") and "trên đám mây 2" in part.get("tat-ca", "")
     if kind == "hong-reg":  # không biết Desktop, Documents đã chuyển đi: lấy theo chỗ mặc định và phải báo
