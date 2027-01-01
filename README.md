@@ -39,6 +39,11 @@ Cài lại Windows ngay từ Windows đang chạy, không cần USB. Chọn bộ
 
 ![Tab Sau khi cài](docs/anh/sau-khi-cai.png)
 
+**Tự cập nhật** (từ bản 0.4.0)
+- Mở lên mà có bản mới thì hỏi: cập nhật, để sau, hoặc bỏ qua bản đó. Đồng ý thì tự tải, thay file rồi mở lại. `kho` và `danh-muc.json` giữ nguyên.
+- Chỉ nhận bản có chữ ký của caiwin.net. Khi hỏi bản mới, phần mềm chỉ tải một file từ GitHub, không gửi thông tin máy. Không có mạng thì bỏ qua.
+- Đang dùng bản 0.3.0 trở về trước thì phải tải tay một lần.
+
 caiwin.net **không** kích hoạt hay bẻ khoá Windows và Office. Bạn cần có bản quyền.
 
 ## Yêu cầu
@@ -80,6 +85,8 @@ Chép cả thư mục caiwin.net (kèm `kho` nếu có) vào USB hoặc ổ cứ
 
 **Sao lưu trong WinPE:** caiwin.net đọc thẳng dữ liệu của Windows cũ, kể cả khi Windows đó không khởi động được nữa.
 
+![Sao lưu trong WinPE](docs/anh/sao-luu-trong-winpe.png)
+
 - Bật "Sao lưu trước khi xoá, cài xong tự khôi phục" ở tab Cài Windows và chọn nơi lưu. Hoặc mở tab Sao lưu, bấm "Sao lưu ngay" để chỉ cứu dữ liệu, không cài gì.
 - Dữ liệu của tài khoản chính tự về Windows mới: Desktop, Documents, Downloads, ảnh, nhạc, video, Zalo, dấu trang và lịch sử Chrome.
 - Tài khoản khác, thư mục lạ ở gốc ổ như `C:\KeToan`, OneDrive và thư mục tự tạo của tài khoản chỉ nằm trong bản sao lưu, cần thì tự chép.
@@ -112,6 +119,7 @@ Các bản đã phát hành và thay đổi: [CHANGELOG.md](CHANGELOG.md). Cách
 - **Máy thật:** một máy Intel Gen 12, UEFI, Secure Boot, cài từ Windows 10 lên 11 và cài lại Windows 11.
 - **Cài lên ổ khác:** trên máy ảo, Windows 11 cho máy UEFI và Windows 10 cho máy BIOS đời cũ. Trên máy thật đã cài một lần lên ổ SSD thứ hai rồi mang sang máy khác, Windows chạy bình thường. Chưa thử ổ cắm qua hộp USB.
 - **Cài trong WinPE:** mới thử trên máy ảo, bằng Hiren's BootCD PE và WinPE gốc của Microsoft, máy UEFI và BIOS đời cũ, cả khi ổ C: cũ đang khoá BitLocker. Bản 0.3.0 đã được chạy thử trên máy thật và không gặp lỗi, nhưng chưa ghi lại đã thử kiểu cài nào và bộ WinPE nào.
+- **Sao lưu trong WinPE:** mới thử trên máy ảo, so từng file với bản gốc: có OneDrive, Documents nằm ở ổ khác, hai tài khoản, ổ khoá BitLocker, Windows cũ không khởi động được, registry hỏng, ổ lưu bị rút giữa chừng. Chưa thử với ổ cứng thật đang hỏng.
 - **Máy ảo:** UEFI và BIOS cũ, cả năm bộ cài ở trên, BitLocker với TPM ảo, rút điện ở nhiều bước.
 - **Chưa thử:** máy BIOS thật, laptop bật VMD, Windows Home tự mã hoá, chạy và sao lưu qua USB, khôi phục driver và Wi-Fi từ bản sao lưu.
 

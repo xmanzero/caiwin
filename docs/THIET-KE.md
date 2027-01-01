@@ -442,4 +442,20 @@ Kiểm tra: `test-winpe.py part|part-hen|part-bl|disk` (WinPE gốc, `DIA=|-mbr|
 - BitLocker: mở bằng `manage-bde -unlock`. Ổ đang mở khoá mà format thì vẫn còn mã hoá và Windows mới sẽ đòi mã, nên khoá lại trước khi format và kiểm tra lại sau đó.
 - Mật khẩu Wi-Fi mã hoá theo Windows cũ nên không lấy. Chưa lấy: `Windows.old`, tài khoản để ở ngoài `Users`.
 
-Kiểm tra: `test-sao-luu-pe.py chep|cai|cai-bl`, và bấm tay giao diện trong Hiren's BootCD PE.
+- `NTUSER.DAT` hỏng thì không biết thư mục nào đã chuyển đi: lấy theo chỗ mặc định và luôn báo thiếu.
+- Ổ lưu bị rút giữa chừng: dừng, chưa xoá gì. Bản dở dang không có `manifest.json` nên cắm lại cũng không dùng để cài được.
+
+Kiểm tra: `test-sao-luu-pe.py chep|cai|cai-bl|rut|hong|hong-reg`, và bấm tay giao diện trong Hiren's BootCD PE.
+
+## 26. Tự cập nhật (01/01/2027)
+
+**Chủ dự án chốt:** ký bằng khoá riêng; có từ bản 0.4.0; chỉ hỏi, không ép.
+
+- Mỗi bản phát hành kèm `cap-nhat.json`, lấy ở `releases/latest/download/`: số phiên bản, tên zip, SHA-256, dung lượng, tóm tắt thay đổi. Không dùng API của GitHub vì giới hạn 60 lần mỗi giờ cho một địa chỉ mạng.
+- Nội dung ký Ed25519, khoá công khai nằm trong `update.rs`. SHA-256 trên trang tải chỉ chống file hỏng: ai chiếm được tài khoản GitHub cũng sửa được mã đó, mà chương trình thì chạy quyền quản trị. Số phiên bản nằm trong phần được ký và phải lớn hơn bản đang chạy, nên không ép về bản cũ được.
+- Khoá ký: `~/.caiwin/khoa-cap-nhat.pem` trên máy phát hành, không vào repo. Mất khoá thì phải phát hành bản mới với khoá mới và người dùng tải tay một lần. Lộ khoá cũng làm như vậy.
+- Thay file bằng đổi tên trong thư mục `cap-nhat` cùng ổ, vì Windows không cho ghi đè file đang chạy. `caiwin.exe` thay sau cùng; có dấu `dang-thay` thì lần mở sau trả lại bản cũ.
+- Không cập nhật khi đang chờ khởi động lại để cài: các file đã chuẩn bị phải cùng bản build. Bản nằm trong `ProgramData\CaiWin` không tự cập nhật.
+- Thư mục không ghi được (USB khoá ghi) thì chỉ báo có bản mới.
+- File zip dùng thư mục chung tên `caiwin`, để cập nhật xong tên thư mục không sai phiên bản.
+- Thử với máy chủ riêng: đặt `CAIWIN_CAPNHAT` là địa chỉ thay cho trang Releases. Chữ ký vẫn bị kiểm.

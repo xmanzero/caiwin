@@ -189,7 +189,9 @@ fn main() -> Result<(), slint::PlatformError> {
     if let Ok(dir) = std::env::var("CAIWIN_SAOLUU") { s.set_copy_to(dir.into()); s.set_auto_copy(true); }
     // Chỉ để thử giao diện: giá trị là mã ổ do "caiwin-cli disks" in ra.
     if let Ok(disk) = std::env::var("CAIWIN_KHAC") { s.set_other(true); s.set_disk(disk.into()); }
-    if caiwin_winsys::machine::is_winpe() { s.set_pe(true); s.set_bios(caiwin_winsys::machine::is_bios()); ui.window().set_maximized(true); } // màn hình WinPE thường nhỏ
+    if caiwin_winsys::machine::is_winpe() { s.set_pe(true); s.set_bios(caiwin_winsys::machine::is_bios()); }
+    // Màn hình WinPE thường nhỏ. Phóng to trước khi cửa sổ hiện ra thì nội dung giữ cỡ cũ.
+    if s.get_pe() { let weak = ui.as_weak(); slint::Timer::single_shot(std::time::Duration::from_millis(300), move || if let Some(ui) = weak.upgrade() { ui.window().set_maximized(true); }); }
     s.set_busy(true);
     let _ = send.send(Task::Machine(choice(&ui)));
     if let Ok(from) = std::env::var("CAIWIN_TU_BAN") { s.set_title("Đã cập nhật".into()); s.set_message(format!("caiwin.net đã lên bản {} (trước là {from}).", env!("CARGO_PKG_VERSION")).into()); s.set_dialog("info".into()); }
