@@ -14,12 +14,14 @@ impl Child {
 }
 
 /// Cho phép đọc mọi file bất kể phân quyền. Cần chạy bằng quyền quản trị.
-pub fn allow_backup() -> bool {
+pub fn allow_backup() -> bool { allow("SeBackupPrivilege") }
+
+pub(crate) fn allow(privilege: &str) -> bool {
     unsafe {
         let mut token = null_mut();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token) == 0 { return false; }
         let mut p = TOKEN_PRIVILEGES { PrivilegeCount: 1, Privileges: [LUID_AND_ATTRIBUTES { Luid: std::mem::zeroed(), Attributes: SE_PRIVILEGE_ENABLED }] };
-        let ok = LookupPrivilegeValueW(std::ptr::null(), crate::wide("SeBackupPrivilege").as_ptr(), &mut p.Privileges[0].Luid) != 0
+        let ok = LookupPrivilegeValueW(std::ptr::null(), crate::wide(privilege).as_ptr(), &mut p.Privileges[0].Luid) != 0
             && AdjustTokenPrivileges(token, 0, &p, 0, null_mut(), null_mut()) != 0 && GetLastError() == ERROR_SUCCESS;
         CloseHandle(token);
         ok

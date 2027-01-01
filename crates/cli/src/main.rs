@@ -55,11 +55,12 @@ fn run() -> Result<(), String> {
             p.execute(&|step, _| { if *last.borrow() != step { println!("{step}"); step.clone_into(&mut last.borrow_mut()); } true })
                 .map(|l| println!("SAN SANG: khởi động lại để cài. Huỷ: caiwin-cli cancel --stage {l}")) }
         "disks" => other::disks(&opt).map(|all| for d in all {
-            println!("{}  {:.1} GB  {}\n    {}\n    --disk \"{}\"", d.disk.model, d.disk.size as f64 / 1e9, d.contents(), d.locked.as_deref().unwrap_or("dùng được"), d.disk.id());
+            println!("{}  {:.1} GB  {}\n    {}\n    --disk \"{}\"", d.disk.model, d.disk.size as f64 / 1e9, d.contents(), d.locked.as_deref().or(d.conflict.as_deref()).unwrap_or("dùng được"), d.disk.id());
         }),
         "parts" => pe::places(&opt).map(|all| for d in all {
             println!("{}  {:.1} GB  {}", d.disk.model, d.disk.size as f64 / 1e9, d.locked.unwrap_or_default());
-            for p in d.places { println!("    {}  {:.1} GB  windows={} {}  {}\n    --part \"{}\"", p.letter.map_or("-".into(), |l| format!("{l}:")), p.partition.reference.size as f64 / 1e9, p.windows, p.users.join(","), p.locked.as_deref().unwrap_or("dùng được"), p.id); }
+            if let Some(b) = d.blank { println!("    ổ trắng, dùng cả ổ\n    --part \"{b}\""); }
+            for p in d.places { println!("    {}  {:.1} GB  windows={} {}  {}\n    --part \"{}\"", p.letter.map_or("-".into(), |l| format!("{l}:")), p.partition.reference.size as f64 / 1e9, p.windows, p.users.join(","), p.locked.as_deref().or(p.conflict.as_deref()).unwrap_or("dùng được"), p.id); }
         }),
         "plan-disk" => other::Plan::new(&opt).map(|p| println!("{p}")),
         "install-disk" => { let p = other::Plan::new(&opt)?; println!("{p}");

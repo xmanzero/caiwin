@@ -1,6 +1,6 @@
 //! Luồng làm việc: đọc máy, kiểm tra lựa chọn, chuẩn bị cài.
 use crate::{DiskRow, DriveRow, Item, MainWindow, PartRow, S};
-use caiwin_core::catalog::OFFICE_DEFAULT;
+use caiwin_core::{catalog::OFFICE_DEFAULT, disk::Partition};
 use caiwin_core::unattend::{AFTER, FINISH, Unattend, check_names};
 use caiwin_setup::{backup::{self, Group}, bitlocker, drivers::{self, Keep}, old, other, pe, prepare::{self, Opt, Plan}, store};
 use caiwin_winsys::{disk, machine, volume};
@@ -25,6 +25,9 @@ pub struct Choice {
     pub copy: Vec<String>, pub copy_to: String, pub auto_copy: bool,
     /// Trong WinPE: Windows cũ, gốc ổ của nó, tài khoản chính, bản đã sao lưu xong, tên các mục không chọn.
     pub old: String, pub old_root: String, pub account: String, pub kept: String, pub left: Vec<String>,
+    /// Bản sao lưu lấy từ Windows cũ nào (rỗng: người dùng tự chọn bản có sẵn), nơi cài mà lựa chọn sao lưu đang áp dụng,
+    /// danh sách mục đã hiện chưa, và mọi Windows cũ (mã, tên).
+    pub kept_of: String, pub old_for: String, pub listed: bool, pub olds: Vec<(String, String)>,
 }
 
 pub enum Task { Machine(Choice), Open(Choice), Check(Choice), Prepare(Choice), Download(Choice), Windows(String, Choice), SaveKeys(PathBuf, Choice), Decrypt(char, Choice), Backup(Choice), Restore(PathBuf), Keep(PathBuf, Choice), Old(Choice), Unlock(char, String, Choice), Update, Cancel, Reboot, PowerOff, Quit }
@@ -63,20 +66,20 @@ pub fn run(tasks: Receiver<Task>, ui: Weak<MainWindow>, stop: Arc<AtomicBool>) {
         if matches!(task, Task::Check(_)) { while let Ok(next) = tasks.try_recv() { let last = !matches!(next, Task::Check(_)); task = next; if last { break; } } }
         match task {
             Task::Quit => return,
-            Task::Machine(mut c) => { catalog(&ui, &mut c); windows(&ui); if c.pe { old_data(&ui, &mut c, true); } else { data(&ui, &mut c); } describe(&ui); if c.iso.is_empty() { check(&ui, c) } else { open(&ui, c) } }
+            Task::Machine(mut c) => { catalog(&ui, &mut c); windows(&ui); if c.pe { old_data(&ui, &mut c); } else { data(&ui, &mut c); } describe(&ui); if c.iso.is_empty() { check(&ui, c) } else { open(&ui, c) } }
             Task::Open(c) => open(&ui, c),
             Task::Check(c) => check(&ui, c),
-            Task::Old(mut c) => { old_data(&ui, &mut c, false); check(&ui, c); }
+            Task::Old(mut c) => { c.listed = false; old_data(&ui, &mut c); check(&ui, c); }
             Task::Unlock(l, key, mut c) => {
                 match pe::unlock(l, &key) {
-                    Ok(()) => { show(&ui, |s| s.set_unlock_key("".into())); old_data(&ui, &mut c, true); }
+                    Ok(()) => { show(&ui, |s| s.set_unlock_key("".into())); old_data(&ui, &mut c); c.old_for = "?".into(); }
                     Err(e) => fail_as(&ui, "Chưa mở khoá được", upper(e)),
                 }
                 check(&ui, c);
             }
             Task::Keep(dir, mut c) => {
                 match backup::open(&dir) {
-                    Ok(m) => { keep(&ui, &mut c, &dir); let text = format!("Bản sao lưu của máy {}, tài khoản {}, {}. Cài xong sẽ tự khôi phục từ bản này.", m.pc, m.user, m.made); show(&ui, move |s| { s.set_title("Đã chọn bản sao lưu".into()); s.set_message(text.into()); s.set_dialog("info".into()); }); }
+                    Ok(m) => { keep(&ui, &mut c, &dir, false); let text = format!("Bản sao lưu của máy {}, tài khoản {}, {}. Cài xong sẽ tự khôi phục từ bản này.", m.pc, m.user, m.made); show(&ui, move |s| { s.set_title("Đã chọn bản sao lưu".into()); s.set_message(text.into()); s.set_dialog("info".into()); }); }
                     Err(e) => fail_as(&ui, "Chưa dùng được bản sao lưu này", upper(e)),
                 }
                 check(&ui, c);
@@ -86,7 +89,7 @@ pub fn run(tasks: Receiver<Task>, ui: Weak<MainWindow>, stop: Arc<AtomicBool>) {
                 if c.auto_copy && c.kept.is_empty() {
                     match copy_first(&ui, &c, &stop) {
                         Ok((dir, m)) => {
-                            keep(&ui, &mut c, &dir);
+                            keep(&ui, &mut c, &dir, true);
                             if !m.missed.is_empty() {
                                 let text = missing_text(&m);
                                 show(&ui, move |s| { s.set_title("Chưa sao lưu đủ, chưa xoá gì".into()); s.set_message(text.into()); s.set_dialog("missing".into()); });
@@ -123,7 +126,7 @@ pub fn run(tasks: Receiver<Task>, ui: Weak<MainWindow>, stop: Arc<AtomicBool>) {
                     if m.cloud > 0 { text += &format!("\n\n{} file OneDrive chỉ có trên đám mây nên không chép.", m.cloud); }
                     let title = if gone > 0 { "Sao lưu chưa đủ" } else { "Đã sao lưu xong" };
                     if backup::disk_failing(&m) { text += FAILING; }
-                    if c.pe { keep(&ui, &mut c, &dir); text += "\n\nNếu cài Windows bây giờ, bản này sẽ được tự khôi phục."; }
+                    if c.pe { keep(&ui, &mut c, &dir, true); text += "\n\nNếu cài Windows bây giờ, bản này sẽ được tự khôi phục."; }
                     show(&ui, move |s| { s.set_title(title.into()); s.set_message(text.into()); s.set_dialog("info".into()); });
                     check(&ui, c);
                 }
@@ -247,35 +250,102 @@ fn origin(c: &Choice) -> Result<backup::Origin, String> {
     backup::origin(some(&c.old).as_deref(), some(&c.account).as_deref())
 }
 
-/// Trong WinPE: Windows cũ có gì. fresh: lần đầu, hoặc vừa mở khoá ổ, nên bật sẵn sao lưu.
-fn old_data(ui: &Weak<MainWindow>, c: &mut Choice, fresh: bool) {
+/// Các phân vùng sẽ bị xoá theo lựa chọn hiện tại trong WinPE. Mã ổ: số|dung lượng|tên|số máy; mã phân vùng thêm |vị trí|dung lượng.
+fn wiped(c: &Choice) -> Vec<Partition> {
+    let key = if c.other { &c.disk } else { &c.place };
+    let Some(number) = key.split('|').next().and_then(|n| n.parse::<u32>().ok()) else { return Vec::new() };
+    let mut tail = key.rsplit('|').map(|n| n.parse::<u64>().ok());
+    let (size, offset) = (tail.next().flatten(), tail.next().flatten());
+    disk::partitions().into_iter().filter(|p| p.disk_number == number && (c.other || Some(p.reference.offset) == offset && Some(p.reference.size) == size)).collect()
+}
+
+/// Đường dẫn này nằm trên một trong các phân vùng đó.
+fn is_on(gone: &[Partition], path: &str) -> bool {
+    if path.starts_with(r"\\") { return gone.iter().filter_map(volume::find).any(|v| path.to_lowercase().starts_with(&v.to_lowercase())); }
+    path.chars().next().and_then(|l| volume::from_letter(l).ok()).is_some_and(|v| gone.iter().any(|p| volume::is_on(&v, p)))
+}
+
+fn letter_of(p: &Partition) -> Option<String> { volume::find(p).and_then(|v| volume::letter(&v)).map(|l| l[..2].to_owned()) }
+/// Đang khoá BitLocker: không biết bên trong có gì.
+fn is_sealed(p: &Partition) -> bool { disk::is_bitlocker(p).unwrap_or(false) && volume::find(p).is_none_or(|v| volume::free_bytes(&v).is_err()) }
+/// Windows cũ nằm trên nơi sắp xoá.
+fn doomed(c: &Choice, gone: &[Partition]) -> Vec<(String, String)> { c.olds.iter().filter(|(id, _)| gone.iter().any(|p| format!("{}|{}", p.disk_number, p.reference.offset) == *id)).cloned().collect() }
+
+/// Đổi nơi cài thì xét lại việc sao lưu: chỉ tự bật khi chính nơi đó có Windows cũ.
+fn retarget(ui: &Weak<MainWindow>, c: &mut Choice) {
+    let id = if c.other { &c.disk } else { &c.place };
+    let key = if id.is_empty() { String::new() } else { format!("{}{id}", if c.other { "ổ " } else { "" }) };
+    if key == c.old_for { return; }
+    c.old_for = key;
+    let found = doomed(c, &wiped(c));
+    if let Some((first, _)) = found.first() {
+        if !found.iter().any(|(id, _)| *id == c.old) { (c.old, c.account, c.listed) = (first.clone(), String::new(), false); }
+        // Bản đã sao lưu là của Windows khác, không thay được cho Windows sắp xoá.
+        if !c.kept_of.is_empty() && c.kept_of != c.old { c.kept = String::new(); }
+        c.auto_copy = true;
+    } else { c.auto_copy = !c.kept.is_empty(); }
+    let (key, kept, on) = (c.old_for.clone(), c.kept.clone(), c.auto_copy);
+    show(ui, move |s| { s.set_old_for(key.into()); s.set_kept(kept.into()); s.set_auto_copy(on); });
+    old_data(ui, c);
+}
+
+/// Những thứ khác cũng mất mà việc sao lưu không lấy.
+fn also_lost(c: &Choice, gone: &[Partition]) -> String {
+    let mut out = Vec::new();
+    for (id, name) in doomed(c, gone) { if id != c.old { out.push(format!("Còn một Windows cũ nữa sẽ bị xoá ({}), dữ liệu trong đó không được sao lưu.", name.replacen("Ổ", "ổ", 1))); } }
+    if c.auto_copy && !c.kept.is_empty() && c.kept_of.is_empty() && doomed(c, gone).iter().any(|(id, _)| *id == c.old) { out.push("Bản sao lưu do bạn tự chọn: hãy chắc chắn nó có dữ liệu của Windows cũ trên ổ sắp xoá.".into()); }
+    let data: Vec<_> = gone.iter().filter(|p| c.other && p.reference.size > 1 << 30 && !c.olds.iter().any(|(id, _)| format!("{}|{}", p.disk_number, p.reference.offset) == *id)).filter_map(letter_of).collect();
+    if !data.is_empty() { out.push(format!("Xoá cả ổ nên dữ liệu ở {} cũng mất, phần này không được sao lưu{}.", data.join(" "), if c.auto_copy { ", trừ thư mục của tài khoản nằm ở đó" } else { "" })); }
+    out.join(" ")
+}
+
+/// Trong WinPE: Windows cũ có gì, và nơi sắp cài có đụng tới nó không.
+fn old_data(ui: &Weak<MainWindow>, c: &mut Choice) {
     let skip = std::env::var("SystemDrive").ok().and_then(|d| d.chars().next());
     let found = old::find(skip);
+    let gone = wiped(c);
+    let (picked, sealed) = (!if c.other { &c.disk } else { &c.place }.is_empty(), gone.iter().any(is_sealed));
+    const SEALED: &str = "Ổ sắp xoá đang khoá BitLocker. Mở tab Sao lưu để nhập mã khôi phục, không thì dữ liệu sẽ mất.";
     let locks: Vec<_> = pe::locked().into_iter().map(|l| DriveRow { letter: l.letter.to_string().into(), detail: format!("{}{}", label(l.size), if l.key_id.is_empty() { String::new() } else { format!(", mã nhận dạng {}", l.key_id) }).into(), ..DriveRow::default() }).collect();
     let where_is = |w: &old::Windows| w.letter.map_or("Ổ không có ký tự".to_owned(), |l| format!("Ổ {l}:"));
     let olds: Vec<_> = found.iter().map(|w| Item { id: w.id.as_str().into(), name: format!("{}, máy {}", where_is(w), w.pc).into(), note: w.accounts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ").into(), ..Item::default() }).collect();
+    c.olds = found.iter().map(|w| (w.id.clone(), format!("{}, máy {}", where_is(w), w.pc))).collect();
     let now = found.into_iter().enumerate().find(|(n, w)| w.id == c.old || c.old.is_empty() && *n == 0).map(|(_, w)| w);
     let Some(w) = now else {
         (c.auto_copy, c.copy) = (c.auto_copy && !c.kept.is_empty(), Vec::new());
-        let note = if locks.is_empty() { "Không thấy Windows cũ nào có dữ liệu người dùng." } else { "Ổ đang khoá BitLocker. Mở tab Sao lưu để nhập mã khôi phục, không thì dữ liệu sẽ mất." };
+        let note = if sealed { SEALED } else if picked && !locks.is_empty() { "Nơi sắp cài không có Windows cũ nên không cần sao lưu." } else if locks.is_empty() { "Không thấy Windows cũ nào có dữ liệu người dùng." } else { "Có ổ đang khoá BitLocker. Muốn lấy dữ liệu trong đó thì mở tab Sao lưu để nhập mã khôi phục." };
         let on = c.auto_copy;
-        show(ui, move |s| { s.set_old_note(note.into()); s.set_auto_copy(on); s.set_olds(model(vec![])); s.set_accounts(model(vec![])); s.set_locks(model(locks)); for set in [S::set_folders, S::set_programs, S::set_extras, S::set_copy_drivers] { set(&s, model(vec![])); } });
+        show(ui, move |s| { s.set_old_wiped(false); s.set_old_note(note.into()); s.set_auto_copy(on); s.set_olds(model(vec![])); s.set_accounts(model(vec![])); s.set_locks(model(locks)); for set in [S::set_folders, S::set_programs, S::set_extras, S::set_copy_drivers] { set(&s, model(vec![])); } });
         return;
     };
     let main = w.account(&c.account).unwrap_or(&w.accounts[0]);
+    // Cùng một tài khoản: giữ các dấu chọn của người dùng.
+    let same = c.listed && c.old == w.id && c.account == main.name;
+    let chosen = std::mem::take(&mut c.copy);
+    let wiped = gone.iter().any(|p| format!("{}|{}", p.disk_number, p.reference.offset) == w.id);
     (c.old, c.account, c.old_root) = (w.id.clone(), main.name.clone(), w.root.to_string_lossy().into_owned());
-    if fresh { c.auto_copy = true; }
-    let note = format!("Tài khoản {} trên {}. Mở tab Sao lưu để chọn mục cần lấy.", main.name, where_is(&w).replacen("Ổ", "ổ", 1));
+    let at = where_is(&w).replacen("Ổ", "ổ", 1);
+    let note = if sealed { SEALED.into() }
+        else if wiped { format!("Tài khoản {} trên {at}, ổ này sẽ bị xoá. Mở tab Sao lưu để chọn mục cần lấy.", main.name) }
+        else if picked { format!("Nơi sắp cài không có Windows cũ nên không cần sao lưu, dữ liệu trên {at} giữ nguyên. Chỉ bật nếu muốn lấy dữ liệu của {} ở đó sang Windows mới.", main.name) }
+        else { "Chọn nơi cài ở mục 2 trước. Nơi đó có Windows cũ thì mục này tự bật.".into() };
     let accounts: Vec<_> = w.accounts.iter().map(|a| Item { id: a.name.as_str().into(), name: a.name.as_str().into(), note: a.home.lost.iter().map(|l| l.1.as_str()).collect::<Vec<_>>().join(". ").into(), ..Item::default() }).collect();
     let from = backup::Origin::Old { main: main.name.clone(), windows: Box::new(w) };
-    let all = backup::sources(&from, 'C');
-    let list = |g: Group| all.iter().filter(|s| s.group == g).map(|s| Item { id: s.id.as_str().into(), name: s.name.as_str().into(), note: s.note.as_str().into(), on: s.recommend, recommend: s.recommend, risk: false }).collect::<Vec<_>>();
+    let mut all = backup::sources(&from, 'C');
+    // Xoá cả ổ thì thư mục đã chuyển sang phân vùng khác của ổ đó cũng mất.
+    if let backup::Origin::Old { windows, main } = &from { for s in &mut all {
+        let Some(dir) = windows.account(main).and_then(|a| a.home.folder(&s.id)).filter(|d| !s.recommend && is_on(&gone, &d.to_string_lossy())) else { continue };
+        (s.recommend, s.note) = (true, format!("Nằm ở {}, ổ này cũng bị xoá", dir.display()));
+    } }
+    let on = |s: &backup::Source| if same { chosen.contains(&s.id) || s.recommend && s.note.ends_with("cũng bị xoá") } else { s.recommend };
+    let list = |g: Group| all.iter().filter(|s| s.group == g).map(|s| Item { id: s.id.as_str().into(), name: s.name.as_str().into(), note: s.note.as_str().into(), on: on(s), recommend: s.recommend, risk: false }).collect::<Vec<_>>();
     let (f, p, x, d) = (list(Group::Folder), list(Group::App), list(Group::Extra), list(Group::Driver));
-    c.copy = all.iter().filter(|s| s.recommend).map(|s| s.id.clone()).collect();
-    c.left = all.iter().filter(|s| !s.recommend && s.group != Group::Driver).map(|s| s.name.clone()).collect();
+    c.copy = all.iter().filter(|s| on(s)).map(|s| s.id.clone()).collect();
+    c.left = all.iter().filter(|s| !on(s) && s.group != Group::Driver).map(|s| s.name.clone()).collect();
+    c.listed = true;
     let (id, name, root, on) = (c.old.clone(), c.account.clone(), c.old_root.clone(), c.auto_copy);
     show(ui, move |s| {
-        s.set_old(id.into()); s.set_account(name.into()); s.set_old_root(root.into()); s.set_old_note(note.into()); s.set_auto_copy(on);
+        s.set_old_wiped(wiped); s.set_old(id.into()); s.set_account(name.into()); s.set_old_root(root.into()); s.set_old_note(note.into()); s.set_auto_copy(on);
         s.set_olds(model(olds)); s.set_accounts(model(accounts)); s.set_locks(model(locks));
         s.set_folders(model(f)); s.set_programs(model(p)); s.set_extras(model(x)); s.set_copy_drivers(model(d));
     });
@@ -297,11 +367,12 @@ fn old_data(ui: &Weak<MainWindow>, c: &mut Choice, fresh: bool) {
 }
 
 /// Ghi nhớ bản đã sao lưu: cài hỏng giữa chừng thì lần sau vẫn khôi phục được, dù Windows cũ đã mất.
-fn keep(ui: &Weak<MainWindow>, c: &mut Choice, dir: &std::path::Path) {
+fn keep(ui: &Weak<MainWindow>, c: &mut Choice, dir: &std::path::Path, mine: bool) {
+    c.kept_of = if mine { c.old.clone() } else { String::new() };
     c.kept = dir.to_string_lossy().into_owned();
     c.auto_copy = true;
-    let text = c.kept.clone();
-    show(ui, move |s| { s.set_kept(text.into()); s.set_auto_copy(true); });
+    let (text, of) = (c.kept.clone(), c.kept_of.clone());
+    show(ui, move |s| { s.set_kept_of(of.into()); s.set_kept(text.into()); s.set_auto_copy(true); });
 }
 
 /// Sao lưu trước khi xoá. Kiểm tra mọi lựa chọn cài trước, để không chép xong mới báo lỗi.
@@ -339,6 +410,7 @@ fn restore(ui: &Weak<MainWindow>, dir: &std::path::Path, stop: &AtomicBool) -> R
 fn copy_problem(c: &Choice) -> Option<String> {
     if c.copy.is_empty() { return Some("Chưa chọn dữ liệu nào".into()); }
     if c.copy_to.is_empty() { return None; }
+    if c.pe && is_on(&wiped(c), &c.copy_to) { return Some(format!("Nơi lưu {} nằm trên ổ sẽ bị xoá. Hãy chọn ổ khác hoặc USB", c.copy_to)); }
     if c.pe { return (!c.old_root.is_empty() && c.copy_to.to_uppercase().starts_with(&c.old_root.to_uppercase())).then(|| format!("Nơi lưu đang ở {}, chính là ổ chứa Windows cũ. Hãy chọn ổ khác hoặc USB", c.old_root)); }
     if c.copy_to.to_uppercase().starts_with(&c.target.to_uppercase()) { return Some(format!("Nơi lưu đang ở ổ {}:, ổ này sẽ bị xoá khi cài Windows. Hãy chọn ổ khác hoặc USB", c.target)); }
     None
@@ -471,9 +543,10 @@ fn whole_disks(all: &[other::Choice]) -> Vec<DiskRow> {
         let parts = c.partitions.iter().filter(|p| p.boots || p.reference.size > 32 << 20).map(|p| {
             let letter = volume::find(p).and_then(|v| volume::letter(&v)).map(|l| l[..2].to_owned());
             let size = if p.reference.size < 1 << 30 { format!("{} MB", p.reference.size >> 20) } else { gb(p.reference.size) };
-            PartRow { name: letter.unwrap_or(if !p.boots { "Ẩn" } else if p.reference.id.is_mbr() { "Khởi động" } else { "EFI" }.into()).into(), info: size.into(), weight: (p.reference.size as f32 / total as f32).sqrt(), ..PartRow::default() }
+            let old = if machine::is_winpe() && pe::windows_on(p.disk_number, Some(p)).is_some() { " Windows cũ" } else { "" };
+            PartRow { name: format!("{}{old}", letter.unwrap_or(if !p.boots { "Ẩn" } else if p.reference.id.is_mbr() { "Khởi động" } else { "EFI" }.into())).into(), info: size.into(), weight: (p.reference.size as f32 / total as f32).sqrt(), ..PartRow::default() }
         }).collect();
-        DiskRow { id: c.disk.id().into(), name: format!("{} ({})", c.disk.model, label(c.disk.size)).into(), title: format!("{}{}", c.contents(), if c.disk.external { ", cắm qua USB" } else { "" }).into(), reason: c.locked.clone().unwrap_or_default().into(), parts: model(parts) }
+        DiskRow { id: c.disk.id().into(), name: format!("{} ({})", c.disk.model, label(c.disk.size)).into(), note: c.conflict.clone().unwrap_or_default().into(), title: format!("{}{}", c.contents(), if c.disk.external { ", cắm qua USB" } else { "" }).into(), reason: c.locked.clone().unwrap_or_default().into(), parts: model(parts) }
     }).collect()
 }
 
@@ -484,7 +557,7 @@ fn check_other(ui: &Weak<MainWindow>, mut c: Choice) {
     let result = if let Err(e) = &all { Err(e.clone()) }
         else if c.iso.is_empty() { Err("Chọn hoặc tải bộ cài Windows để bắt đầu".into()) }
         else if c.disk.is_empty() { Err(if c.pe { "Chọn ổ cứng cài Windows ở mục 2" } else { "Chọn ổ cứng nhận Windows ở mục 2" }.into()) }
-        else if let Some(why) = copy_gate(&c).filter(|_| c.pe) { Err(why) }
+        else if let Some(why) = copy_gate(&c).filter(|_| c.pe && !all.as_ref().is_ok_and(|a| a.iter().any(|d| d.disk.id() == c.disk && d.conflict.is_some()))) { Err(why) }
         else { other::Plan::new(&c.options()).map(|p| (summary_other(&c, &p), p.notes().join(" "), p.old_drivers())) };
     let old = if !c.pe { None } else { let on = all.as_ref().ok().and_then(|a| a.iter().find(|d| d.disk.id() == c.disk)).map(|d| pe::windows_on(d.disk.number, None).is_some()); Some(driver_text(&c, on, result.as_ref().ok().map(|r| r.2))) };
     show(ui, move |s| {
@@ -512,25 +585,28 @@ fn driver_text(c: &Choice, on: Option<bool>, got: Option<(usize, u64)>) -> Strin
 fn check_place(ui: &Weak<MainWindow>, mut c: Choice) {
     let all = pe::places(&c.options()).or_else(|_| pe::places(&Opt::new()));
     let found = all.as_ref().ok().and_then(|a| a.iter().flat_map(|d| &d.places).find(|p| p.id == c.place && p.locked.is_none())).cloned();
-    if found.is_none() { c.place = String::new(); }
-    let name = found.as_ref().map_or(String::new(), |p| p.letter.map_or("phân vùng đã chọn".into(), |l| format!("ổ {l}:")));
-    let note = found.as_ref().map_or(String::new(), |p| place_note(&name, p));
+    let blank = all.as_ref().ok().and_then(|a| a.iter().find(|d| d.blank.as_ref() == Some(&c.place))).map(|d| format!("ổ trắng {}", d.disk.model));
+    if found.is_none() && blank.is_none() { c.place = String::new(); }
+    let name = found.as_ref().map_or(blank.clone().unwrap_or_default(), |p| p.letter.map_or("phân vùng đã chọn".into(), |l| format!("ổ {l}:")));
+    let note = found.as_ref().map_or(blank.as_ref().map_or("", |_| "Ổ chưa chia phân vùng nào. Dùng cả ổ để cài Windows, các ổ khác giữ nguyên.").into(), |p| place_note(&name, p));
     let result = if let Err(e) = &all { Err(e.clone()) }
         else if c.iso.is_empty() { Err("Chọn hoặc tải bộ cài Windows để bắt đầu".into()) }
         else if c.place.is_empty() { Err("Chọn phân vùng cài Windows ở mục 2".into()) }
-        else if let Some(why) = copy_gate(&c) { Err(why) }
+        else if let Some(why) = copy_gate(&c).filter(|_| !found.as_ref().is_some_and(|p| p.conflict.is_some())) { Err(why) }
         else { other::Plan::new(&c.options()).map(|p| (summary_pe(&c, &p, &note), p.notes().join(" "), p.old_drivers())) };
-    let drivers = driver_text(&c, found.as_ref().map(|p| p.windows), result.as_ref().ok().map(|r| r.2));
+    let drivers = driver_text(&c, found.as_ref().map(|p| p.windows).or(blank.map(|_| false)), result.as_ref().ok().map(|r| r.2));
     show(ui, move |s| {
         let rows = all.unwrap_or_default().iter().map(|d| {
             let total: u64 = d.places.iter().map(|p| p.partition.reference.size).sum::<u64>().max(1);
-            let parts = d.places.iter().filter(|p| p.partition.boots || p.partition.reference.size > 32 << 20).map(|p| {
+            let mut parts: Vec<PartRow> = d.places.iter().filter(|_| d.blank.is_none()).filter(|p| p.partition.boots || p.partition.reference.size > 32 << 20).map(|p| {
                 let size = p.partition.reference.size;
                 let name = p.letter.map_or(if p.partition.boots && !p.partition.reference.id.is_mbr() { "EFI".into() } else { "Ẩn".to_string() }, |l| format!("{l}:"));
                 PartRow { id: if p.locked.is_none() { p.id.as_str() } else { "" }.into(), name: if p.windows { format!("{name} Windows cũ") } else { name }.into(),
                     info: if size < 1 << 30 { format!("{} MB", size >> 20) } else { gb(size) }.into(), weight: (size as f32 / total as f32).sqrt(), ..PartRow::default() }
             }).collect();
-            DiskRow { name: format!("{} ({})", d.disk.model, label(d.disk.size)).into(), reason: d.locked.as_ref().map_or(String::new(), |_| if d.disk.external || d.disk.removable { "Cắm qua USB, không chọn được" } else { "Đĩa động, không chọn được" }.into()).into(), parts: model(parts), ..DiskRow::default() }
+            if let Some(b) = &d.blank { parts.push(PartRow { id: b.as_str().into(), name: "Ổ trắng".into(), info: gb(d.disk.size).into(), weight: 1.0, ..PartRow::default() }); }
+            let note = d.places.iter().filter_map(|p| p.conflict.clone()).collect::<Vec<_>>().join(". ");
+            DiskRow { note: if d.locked.is_some() { String::new() } else { note }.into(), name: format!("{} ({})", d.disk.model, label(d.disk.size)).into(), reason: d.locked.as_ref().map_or(String::new(), |_| if d.disk.external || d.disk.removable { "Cắm qua USB, không chọn được" } else { "Đĩa động, không chọn được" }.into()).into(), parts: model(parts), ..DiskRow::default() }
         }).collect();
         s.set_disks(model(rows)); s.set_place(c.place.into()); s.set_place_name(name.into()); s.set_place_note(note.into()); s.set_driver_size(drivers.into());
         let (problem, warning) = match result { Ok((text, notes, _)) => { s.set_summary(text.into()); (String::new(), notes) } Err(e) => (upper(e), String::new()) };
@@ -556,7 +632,10 @@ fn summary_pe(c: &Choice, p: &other::Plan, what: &str) -> String {
 
 /// Dòng về sao lưu trong hộp xác nhận ở WinPE: cái gì được giữ, cái gì không.
 fn copy_text(c: &Choice) -> String {
-    if !c.auto_copy { return "KHÔNG sao lưu dữ liệu trước khi cài".into(); }
+    if !c.auto_copy {
+        let gone = wiped(c);
+        return if doomed(c, &gone).is_empty() && !gone.iter().any(is_sealed) { "Không sao lưu gì, vì nơi cài không có Windows cũ" } else { "KHÔNG sao lưu dữ liệu trước khi cài" }.into();
+    }
     const REST: &str = "Dữ liệu phần mềm nằm chỗ khác (SQL Server, email Outlook...) không được lấy.";
     if !c.kept.is_empty() {
         let lost = backup::open(std::path::Path::new(&c.kept)).map_or(0, |m| m.missed.len());
@@ -622,6 +701,11 @@ fn disks(target: char) -> Vec<DiskRow> {
 
 /// Đọc lại máy và nói rõ vì sao chưa cài được.
 fn check(ui: &Weak<MainWindow>, mut c: Choice) {
+    if c.pe {
+        retarget(ui, &mut c);
+        let more = also_lost(&c, &wiped(&c));
+        show(ui, move |s| s.set_old_more(more.into()));
+    }
     count(ui, &c);
     let copying = copy_problem(&c);
     { let (problem, n) = (copying.clone().unwrap_or_default(), c.copy.len()); show(ui, move |s| { s.set_copy_problem(problem.into()); s.set_copy_size(format!("Đã chọn {n} mục").into()); }); }

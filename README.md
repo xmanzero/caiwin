@@ -78,8 +78,8 @@ Chép cả thư mục caiwin.net (kèm `kho` nếu có) vào USB hoặc ổ cứ
 
 ![Cài trong WinPE](docs/anh/cai-trong-winpe.png)
 
-- **Cài vào một phân vùng:** chỉ xoá phân vùng được chọn, giữ nguyên các ổ còn lại.
-- **Cài lên cả ổ:** xoá và chia lại toàn bộ ổ cứng.
+- **Cài vào một phân vùng:** chỉ xoá phân vùng được chọn, giữ nguyên các ổ còn lại. Ổ cứng mới, chưa chia phân vùng cũng chọn được.
+- **Cài lên cả ổ:** xoá và chia lại toàn bộ ổ cứng. Bộ cài Windows, caiwin.net và bản sao lưu phải nằm ở USB hoặc ổ khác.
 
 Đừng rút ổ chứa bộ cài và đừng tắt máy khi đang cài. Nếu lỡ mất điện thì Windows cũ đã mất, vào lại WinPE và cài lại.
 
@@ -87,11 +87,12 @@ Chép cả thư mục caiwin.net (kèm `kho` nếu có) vào USB hoặc ổ cứ
 
 ![Sao lưu trong WinPE](docs/anh/sao-luu-trong-winpe.png)
 
-- Bật "Sao lưu trước khi xoá, cài xong tự khôi phục" ở tab Cài Windows và chọn nơi lưu. Hoặc mở tab Sao lưu, bấm "Sao lưu ngay" để chỉ cứu dữ liệu, không cài gì.
+- Chọn nơi cài đang có Windows cũ thì mục "Sao lưu trước khi xoá, cài xong tự khôi phục" tự bật, chỉ cần chọn nơi lưu. Cài lên ổ trắng thì mục này tắt, Windows cũ ở ổ kia giữ nguyên. Hoặc mở tab Sao lưu, bấm "Sao lưu ngay" để chỉ cứu dữ liệu, không cài gì.
 - Dữ liệu của tài khoản chính tự về Windows mới: Desktop, Documents, Downloads, ảnh, nhạc, video, Zalo, dấu trang và lịch sử Chrome.
 - Tài khoản khác, thư mục lạ ở gốc ổ như `C:\KeToan`, OneDrive và thư mục tự tạo của tài khoản chỉ nằm trong bản sao lưu, cần thì tự chép.
 - Không lấy được: mật khẩu Wi-Fi, mật khẩu Chrome, file OneDrive chưa tải về máy. Dữ liệu phần mềm nằm chỗ khác, như SQL Server hoặc email Outlook, cũng không được lấy.
 - Ổ đang khoá BitLocker thì phải nhập mã khôi phục 48 số của khách.
+- Cài lên cả ổ thì dữ liệu ở D:, E: trên ổ đó cũng mất và không được sao lưu, trừ thư mục của tài khoản nằm ở đó.
 - Để ổ chứa bản sao lưu cắm vào máy tới khi Windows mới khôi phục xong.
 
 ## Tự thêm phần mềm, bộ cài

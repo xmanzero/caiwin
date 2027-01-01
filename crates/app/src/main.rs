@@ -42,6 +42,7 @@ fn choice(ui: &MainWindow) -> Choice {
         other: s.get_other(), disk: s.get_disk().into(), pe: s.get_pe(), place: s.get_place().into(), bios: s.get_bios(),
         pc: s.get_pc().into(), user: s.get_user().into(), password: s.get_password().into(), no_encrypt: s.get_no_encrypt(), pick: pick.join(","), copy, copy_to: s.get_copy_to().into(), auto_copy: s.get_auto_copy(),
         old: s.get_old().into(), old_root: s.get_old_root().into(), account: s.get_account().into(), kept: s.get_kept().into(), left,
+        kept_of: s.get_kept_of().into(), old_for: s.get_old_for().into(), listed: s.get_folders().row_count() > 0, olds: s.get_olds().iter().map(|i| (i.id.into(), i.name.into())).collect(),
     }
 }
 

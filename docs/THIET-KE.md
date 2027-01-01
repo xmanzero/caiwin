@@ -419,25 +419,30 @@ Trước bản 0.3.0, mở caiwin trong WinPE vẫn đòi vùng tạm trên ổ 
 
 - `pe.rs` chọn phân vùng và dọn dẹp; các bước cài dùng chung với mục 23 trong `other.rs`. Lệnh `parts`, `install-disk --part ID`.
 - Phân vùng nhận ra bằng ổ cứng (số, dung lượng, tên, sê-ri) + vị trí + dung lượng, đọc lại ngay trước khi xoá.
-- Khoá: ổ cắm qua USB (thường chứa chính bộ cài), đĩa động, phân vùng EFI, phân vùng dưới 32 GB, phân vùng chứa caiwin, bộ cài hoặc driver. Bộ cài nằm ở D: trên cùng ổ cứng thì vẫn cài được vào C:.
+- Khoá: ổ cắm qua USB (thường chứa chính bộ cài), đĩa động, phân vùng EFI, phân vùng dưới 32 GB, phân vùng WinPE không đọc được. Bộ cài nằm ở D: trên cùng ổ cứng thì vẫn cài được vào C:.
+- Nơi chứa caiwin, bộ cài, driver, bản sao lưu: không khoá mà vẫn cho chọn, rồi báo rõ cần chuyển thứ gì đi đâu, chưa cho cài. Khoá hẳn thì người dùng chỉ thấy ổ bị mờ, tưởng phần mềm chọn sai (chủ dự án gặp ngày 01/01/2027: ổ chứa Windows không chọn được ở kiểu cả ổ).
+- Ổ trắng ở kiểu cài vào một phân vùng: mã `--part "trang:<mã ổ>"`, dùng cả ổ. Kiểm tra lại còn trắng ngay trước khi cài. Phân vùng MSR 16 MB vẫn tính là trắng.
 - Phân vùng khởi động: lấy trên cùng ổ, không có thì lấy ở ổ khác trong máy và báo; nhiều hơn một thì dừng. Không bao giờ dùng ổ USB.
 - Trước khi xoá: đọc hết bộ cài một lượt, file trong danh mục phải khớp SHA-256. Đối chiếu từng luồng bằng wimlib đã thử và bỏ: ISO 6 GB mất hơn 9 phút.
 - Driver: chép các gói `oem*.inf` từ kho driver của Windows cũ (chỉ Windows 10 trở lên) ra `caiwin-tam` cạnh chương trình, xong thì xoá. Cài hỏng thì giữ lại.
 - Windows cũ đã hẹn một lần cài lại chưa chạy: gỡ mục khởi động đó và cất `job.json`, không thì lần khởi động kế tiếp sẽ xoá Windows vừa cài.
+- `bcdboot /s` không ghi gì vào bo mạch chủ, bỏ `/f` cũng vậy. Còn Windows ở ổ khác thì cài xong máy vẫn vào Windows đó. Nên `winsys/efi.rs` tự ghi mục `Boot####` trỏ vào phân vùng EFI của ổ vừa cài và đặt đầu `BootOrder`; các mục khác giữ nguyên. Không ghi được thì báo để người dùng tự đặt trong BIOS. Máy BIOS cũ không có cách này, chỉ báo.
+- Dùng `bcdboot.exe` của chính Windows vừa cài, hỏng mới dùng bản của WinPE. Bản trong Hiren's 2.0.3, khi Secure Boot bật và có chứng chỉ 2023, đòi file `EFI_EX` mà bộ cài Windows 10 19041 không có, nên dừng ở bước cuối sau khi đã xoá ổ. `pe-agent` cũng làm như vậy.
 - Mất điện sau khi xoá: Windows cũ đã mất, vào lại WinPE và cài lại. Chấp nhận, vì người dùng đang có sẵn WinPE và bộ cài.
 
-Kiểm tra: `test-winpe.py part|part-hen|part-bl|disk` (WinPE gốc, `DIA=|-mbr|-mbr1`, `BO=w10.esd|w11.esd|iso`), và bấm tay giao diện trong Hiren's BootCD PE 2.0.3. Ổ C: cũ đang khoá BitLocker: cài được (máy ảo). Chưa thử: máy thật, VMD.
+Kiểm tra: `test-winpe.py part|part-hen|part-bl|disk|trang` (WinPE gốc, `DIA=|-mbr|-mbr1`, `BO=w10.esd|w11.esd|iso`), và bấm tay giao diện trong Hiren's BootCD PE 2.0.3. Ổ C: cũ đang khoá BitLocker: cài được (máy ảo). Chưa thử: máy thật, VMD.
 
 ## 25. Sao lưu từ Windows cũ trong WinPE (01/01/2027)
 
-**Chủ dự án chốt:** chép được nhiều tài khoản nhưng chỉ một tài khoản chính tự khôi phục; thư mục lạ ở gốc ổ chỉ sao lưu, không tự chép lại; ô sao lưu bật sẵn khi thấy Windows cũ có tài khoản.
+**Chủ dự án chốt:** chép được nhiều tài khoản nhưng chỉ một tài khoản chính tự khôi phục; thư mục lạ ở gốc ổ chỉ sao lưu, không tự chép lại; ô sao lưu chỉ bật sẵn khi nơi sắp cài có Windows cũ (sửa ngày 01/01/2027, trước đó thấy Windows cũ ở bất kỳ ổ nào cũng bật).
 
 - `old.rs` tìm Windows cũ theo `Users\*\NTUSER.DAT`, không đòi Windows đó còn chạy được. Tài khoản dùng gần đây nhất là tài khoản chính mặc định.
+- Nơi cài quyết định lấy dữ liệu của Windows nào: chọn ổ có Windows cũ thì chuyển sang đúng Windows đó, chọn ổ trắng thì tắt. Người dùng vẫn bật tay được để chép dữ liệu từ ổ kia sang Windows mới. Cài lên cả ổ thì Documents nằm ở D:, E: cùng ổ được chọn kèm, phần còn lại của D:, E: báo là sẽ mất.
 - Registry đọc bằng `hive.rs` tự viết, không nạp bằng `reg load`: lệnh đó ghi vào file của khách. Không áp dụng nhật ký `.LOG`.
 - Thư mục đã chuyển đi nơi khác: đọc `User Shell Folders` của tài khoản, đổi ký tự ổ của Windows cũ sang phân vùng thật qua `MountedDevices`. Không tìm thấy thì tính là thiếu, không im lặng bỏ qua.
 - OneDrive: WinPE không có bộ lọc đám mây. File, thư mục mang nhãn đám mây phải mở bằng `FILE_FLAG_OPEN_REPARSE_POINT`. File chưa tải đọc ra toàn số 0 mà không báo lỗi, nên phải hỏi các đoạn có thật trên đĩa rồi mới chép.
 - Đọc mọi file bất kể phân quyền nhờ `SeBackupPrivilege`.
-- Không cho lưu lên chính ổ Windows cũ. Ổ nhận bản sao lưu bị khoá, không chọn làm ổ cài được. Ổ FAT32 mà có file từ 4 GB thì báo trước khi chép.
+- Không cho lưu lên chính ổ Windows cũ hoặc lên ổ sẽ bị xoá. Ổ FAT32 mà có file từ 4 GB thì báo trước khi chép.
 - Sao lưu xong thì nhớ bản đó (`kept`): cài hỏng sau khi xoá thì lần cài lại vẫn khôi phục được. Đổi lựa chọn thì bỏ. Nút "Dùng bản đã sao lưu" để chọn lại sau khi khởi động lại WinPE.
 - BitLocker: mở bằng `manage-bde -unlock`. Ổ đang mở khoá mà format thì vẫn còn mã hoá và Windows mới sẽ đòi mã, nên khoá lại trước khi format và kiểm tra lại sau đó.
 - Mật khẩu Wi-Fi mã hoá theo Windows cũ nên không lấy. Chưa lấy: `Windows.old`, tài khoản để ở ngoài `Users`.

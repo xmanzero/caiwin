@@ -35,7 +35,9 @@ export struct DriveRow { letter: string, detail: string, reason: string }
 // id: mã phân vùng khi chạy trong WinPE, rỗng thì không chọn được.
 export struct PartRow { letter: string, name: string, info: string, weight: float, target: bool, id: string }
 // id, name, reason: dùng khi cài lên cả ổ. reason khác rỗng thì không chọn được.
-export struct DiskRow { title: string, parts: [PartRow], id: string, name: string, reason: string }
+export struct DiskRow { title: string, parts: [PartRow], id: string, name: string, reason: string,
+    // Ổ đang chứa thứ dùng để cài.
+    note: string }
 
 component Mode inherits Rectangle {
     in property <string> name;
@@ -79,6 +81,7 @@ component WholeDisk inherits Rectangle {
             spacing: 3px;
             for p in root.disk.parts: Part { height: 42px; name: p.name; info: p.info; horizontal-stretch: p.weight; preferred-width: 0px; min-width: 62px; tone: root.on ? #fbe3e0 : #dfe7f0; text-color: root.on ? C.red : C.ink; }
         }
+        if root.disk.reason == "" && root.disk.note != "": Text { text: root.disk.note; font-size: 12px; color: C.amber; wrap: word-wrap; }
         if root.disk.reason != "": Text { text: "Không chọn được: " + root.disk.reason; font-size: 12px; color: C.amber; wrap: word-wrap; }
     }
     hit := TouchArea { enabled: root.disk.reason == ""; mouse-cursor: root.disk.reason == "" ? pointer : default; clicked => { root.clicked(); } }
@@ -147,7 +150,7 @@ component Install inherits HorizontalLayout {
             for d in S.disks: WholeDisk { disk: d; on: d.id != "" && d.id == S.disk; clicked => { S.disk = d.id; S.disk-name = d.name; S.changed(); } }
         }
         if S.pe && !S.other: Card {
-            title: "2. Phân vùng cài Windows"; hint: "Bấm vào phân vùng muốn cài. Ký tự ổ có thể khác lúc ở trong Windows.";
+            title: "2. Phân vùng cài Windows"; hint: "Bấm vào phân vùng hoặc ổ trắng muốn cài. Ký tự ổ có thể khác lúc ở trong Windows.";
             for d in S.disks: VerticalLayout {
                 spacing: 4px;
                 HorizontalLayout {
@@ -165,6 +168,7 @@ component Install inherits HorizontalLayout {
                     }
                 }
             }
+            for d in S.disks: VerticalLayout { if d.note != "": Text { text: d.note; font-size: 12px; color: C.amber; wrap: word-wrap; } }
             if S.place-note != "": Text { text: S.place-note; font-size: 13px; color: C.red; wrap: word-wrap; }
         }
         if !S.pe && !S.other: Card {
@@ -212,7 +216,8 @@ component Install inherits HorizontalLayout {
         spacing: 12px; horizontal-stretch: 2; preferred-width: 0px; min-width: 340px; alignment: start;
         if S.pe: Card {
             title: "Sao lưu dữ liệu cũ";
-            Pick { text: "Sao lưu trước khi xoá, cài xong tự khôi phục"; detail: S.kept != "" ? "Dùng bản đã sao lưu: " + S.kept : S.old-note; on: S.auto-copy; clicked => { S.auto-copy = !S.auto-copy; S.changed(); } }
+            Pick { text: S.old-wiped || S.kept != "" ? "Sao lưu trước khi xoá, cài xong tự khôi phục" : "Lấy dữ liệu từ Windows cũ sang Windows mới"; detail: S.kept != "" ? "Dùng bản đã sao lưu: " + S.kept : S.old-note; on: S.auto-copy; clicked => { S.auto-copy = !S.auto-copy; S.changed(); } }
+            if S.old-more != "": Text { text: S.old-more; font-size: 12px; color: C.amber; wrap: word-wrap; }
             if S.auto-copy && S.kept == "": HorizontalLayout {
                 spacing: 8px;
                 Btn { text: "Chọn nơi lưu"; clicked => { S.pick-copy(); } }
@@ -311,7 +316,7 @@ component Backup inherits HorizontalLayout {
         }
         Card {
             title: "Khi cài lại Windows";
-            Pick { text: "Sao lưu trước, rồi tự khôi phục vào Windows mới"; detail: S.kept != "" ? "Dùng bản đã sao lưu: " + S.kept : S.other && !S.pe ? "Không áp dụng khi cài lên ổ khác." : "Sao lưu lỗi thì dừng lại, chưa xoá gì."; on: S.auto-copy; clicked => { S.auto-copy = !S.auto-copy; S.changed(); } }
+            Pick { text: "Sao lưu trước, rồi tự khôi phục vào Windows mới"; detail: S.kept != "" ? "Dùng bản đã sao lưu: " + S.kept : S.other && !S.pe ? "Không áp dụng khi cài lên ổ khác." : !S.pe || S.old-wiped ? "Sao lưu lỗi thì dừng lại, chưa xoá gì." : S.old-note; on: S.auto-copy; clicked => { S.auto-copy = !S.auto-copy; S.changed(); } }
         }
         Card {
             title: "Driver"; hint: "Chỉ cần khi muốn giữ bản riêng";
@@ -424,6 +429,8 @@ export global S {
     in-out property <bool> auto-copy;
     // Trong WinPE: Windows cũ và tài khoản chính đang chọn, tài khoản khác và thư mục lạ, ổ khoá BitLocker.
     in-out property <[Item]> olds; in-out property <string> old; in-out property <string> old-root; in-out property <[Item]> accounts; in-out property <string> account; in-out property <string> old-note;
+    // old-for: nơi cài mà các lựa chọn sao lưu đang áp dụng. old-wiped: Windows cũ đang chọn nằm trên ổ sẽ bị xoá. old-more: thứ khác cũng mất.
+    in-out property <string> old-for; in-out property <bool> old-wiped; in-out property <string> old-more; in-out property <string> kept-of;
     in-out property <[Item]> extras; in-out property <[DriveRow]> locks; in-out property <string> unlock-key;
     // Bản đã sao lưu xong, sẽ khôi phục vào Windows mới. Đổi lựa chọn thì bỏ.
     in-out property <string> kept;

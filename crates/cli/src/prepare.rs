@@ -556,7 +556,7 @@ fn bcd(args: &[&str]) -> Step<String> { run("bcdedit.exe", args) }
 pub(crate) fn run(program: &str, args: &[&str]) -> Step<String> {
     let out = crate::hidden(program).args(args).output().map_err(|e| format!("{program}: {e}"))?;
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    if out.status.success() { Ok(text) } else { Err(format!("{program} {args:?}: {}", text.trim())) }
+    if out.status.success() { Ok(text) } else { Err(format!("{program} {args:?} mã {}: {}", out.status.code().unwrap_or(-1), text.trim())) }
 }
 
 /// Lấy GUID đầu tiên trong đầu ra; câu chữ của bcdedit đổi theo ngôn ngữ Windows nên không dựa vào.

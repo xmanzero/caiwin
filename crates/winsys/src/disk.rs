@@ -42,6 +42,20 @@ pub fn is_full(number: u32) -> bool {
 
 fn layout(number: u32) -> io::Result<Vec<u64>> { query(&open_device(&format!(r"\\.\PhysicalDrive{number}"))?, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, 64 * 1024) }
 
+/// Số thứ tự của phân vùng trong bảng phân vùng.
+pub(crate) fn slot(p: &Partition) -> io::Result<u32> {
+    let buf = layout(p.disk_number)?;
+    // An toàn: như read_disk.
+    let all = unsafe { let l = buf.as_ptr().cast::<DRIVE_LAYOUT_INFORMATION_EX>(); std::slice::from_raw_parts((&raw const (*l).PartitionEntry).cast::<PARTITION_INFORMATION_EX>(), (*l).PartitionCount as usize) };
+    all.iter().find(|e| e.StartingOffset as u64 == p.reference.offset && e.PartitionLength as u64 == p.reference.size).map(|e| e.PartitionNumber).ok_or_else(|| io::ErrorKind::NotFound.into())
+}
+
+/// Số byte mỗi sector. DISK_GEOMETRY_EX: BytesPerSector nằm ở byte 20.
+pub(crate) fn sector(number: u32) -> io::Result<u64> {
+    let n = query(&open_device(&format!(r"\\.\PhysicalDrive{number}"))?, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, 1024)?[2] >> 32;
+    if n == 0 { Err(io::ErrorKind::InvalidData.into()) } else { Ok(n) }
+}
+
 fn read_disk(number: u32) -> io::Result<Vec<Partition>> {
     let buf = layout(number)?;
     // An toàn: bộ đệm 64 KB đủ cho hơn 400 phân vùng, và Windows vừa điền PartitionCount phần tử.

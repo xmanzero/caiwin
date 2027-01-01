@@ -12,6 +12,7 @@ class VM:
     # Thiếu các tối ưu hv_* thì Windows có TPM ảo đứng tới 10 phút lúc tắt máy (đo: gốc 2/3 đứng, có hv 0/11).
     cpu = "host,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_vpindex,hv_runtime,hv_synic,hv_stimer,hv_time,hv_frequencies"
     smp = "6"
+    first = ",bootindex=1"  # "": để firmware tự theo thứ tự khởi động đã lưu
 
     def __init__(self, name, secure=True, base=None, bus="nvme", extra=()):
         """base: thư mục có win.qcow2 + vars.fd của một Windows đã cài sẵn. bus="virtio-blk-pci": ổ mà WinPE không tự nhận."""
@@ -56,7 +57,7 @@ class VM:
              "-global", "ICH9-LPC.disable_s3=1",
              "-global", "driver=cfi.pflash01,property=secure,value=on",
              "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={OV}{self.code}", "-drive", f"if=pflash,format=raw,unit=1,file={self.d}/vars.fd",
-             "-drive", f"file={self.disk},if=none,id=t,discard=unmap", "-device", f"{self.bus},drive=t,serial=DISK,bootindex=1", *self.extra,
+             "-drive", f"file={self.disk},if=none,id=t,discard=unmap", "-device", f"{self.bus},drive=t,serial=DISK{self.first}", *self.extra,
              "-chardev", f"socket,id=tpm,path={self.tpmdir}/sock", "-tpmdev", "emulator,id=tpm0,chardev=tpm", "-device", "tpm-crb,tpmdev=tpm0",
              "-display", "none", "-vga", "std", "-nic", "none", "-qmp", f"unix:{self.d}/qmp.sock,server=on,wait=off"]
         if DIA and not pe:  # máy cũ: SeaBIOS, không TPM, không UEFI

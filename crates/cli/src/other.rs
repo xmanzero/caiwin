@@ -4,7 +4,7 @@
 use crate::{drivers::{self, Keep}, pe, prepare::{self, Opt, Report, STOPPED, Source, bundled, copy, file, partition_of, picked, run, write}, stage::{diskpart, letter_of, volume_of}, store};
 use caiwin_core::{catalog::Catalog, disk::Partition, dism::{last_percent, package_ratio}, job::AFTER_DIR};
 use caiwin_image::wim::Wim;
-use caiwin_winsys::{disk::{self, Disk}, machine, volume};
+use caiwin_winsys::{disk::{self, Disk}, efi, machine, volume};
 use std::{fmt, fs, io::Read, path::{Path, PathBuf}, process::Stdio, thread::sleep, time::Duration};
 
 type Step<T = ()> = Result<T, String>;
@@ -13,7 +13,14 @@ const GB: u64 = 1 << 30;
 const MBR_MAX: u64 = 2 << 40;
 
 /// Một ổ cứng và lý do không được chọn. None: chọn được.
-pub struct Choice { pub disk: Disk, pub partitions: Vec<Partition>, pub locked: Option<String> }
+/// conflict: trên ổ có thứ đang dùng để cài. Trong WinPE vẫn cho bấm chọn để người dùng thấy lý do và cách xử lý, nhưng chưa cho cài.
+pub struct Choice { pub disk: Disk, pub partitions: Vec<Partition>, pub locked: Option<String>, pub conflict: Option<String> }
+
+/// Ổ chưa chia phân vùng nào (Windows có thể đã tạo sẵn phân vùng MSR 16 MB).
+pub(crate) fn is_blank(partitions: &[Partition]) -> bool { !partitions.iter().any(|p| p.boots || p.reference.size > 32 << 20) }
+
+/// "Ổ D: đang chứa bộ cài Windows".
+pub(crate) fn conflict_text(p: &Partition, why: &str) -> String { format!("{} {why}", volume::find(p).and_then(|v| volume::letter(&v)).map_or("Một phân vùng".into(), |l| format!("Ổ {}", &l[..2]))) }
 
 impl Choice {
     /// Người dùng nhận ra ổ qua các ký tự và dung lượng đang có trên đó.
@@ -59,22 +66,27 @@ pub fn disks(opt: &Opt) -> Step<Vec<Choice>> {
             used.push((boot.ok_or("không rõ máy này khởi động từ ổ nào")?.disk_number, "chứa file khởi động của máy này"));
         }
     }
-    used.extend(busy(&all, opt)?.into_iter().map(|(p, why)| (p.disk_number, why)));
+    let busy = busy(&all, opt)?;
+    if !pe { used.extend(busy.iter().map(|(p, why)| (p.disk_number, *why))); }
     if let Some(l) = prepare::pending().filter(|_| !pe) { used.push((partition_of(&all, l)?.disk_number, "đang chứa file của lần cài lại chưa chạy")); }
     Ok(disk::disks().into_iter().map(|d| {
         let locked = used.iter().find(|(n, _)| *n == d.number).map(|(_, why)| *why).or(if pe { pe::disk_problem(&d) } else { None })
             .or(d.removable.then_some("là USB nhỏ hoặc thẻ nhớ")).or(d.dynamic.then_some("là đĩa động, có thể dính với ổ khác"))
             .or((d.size < 32 * GB).then_some("nhỏ hơn 32 GB")).map(String::from);
-        Choice { partitions: all.iter().filter(|p| p.disk_number == d.number).cloned().collect(), disk: d, locked }
+        let conflict = busy.iter().find(|(p, _)| pe && p.disk_number == d.number).map(|(p, why)| conflict_text(p, why));
+        Choice { conflict, partitions: all.iter().filter(|p| p.disk_number == d.number).cloned().collect(), disk: d, locked }
     }).collect())
 }
 
 /// Ổ đã chọn, còn nguyên như lúc người dùng xem và không bị khoá.
-fn chosen_disk(opt: &Opt) -> Step<Choice> {
-    let id = opt.get("disk").filter(|d| !d.is_empty()).ok_or("thiếu --disk")?;
-    let mut same: Vec<_> = disks(opt)?.into_iter().filter(|c| c.disk.id() == *id).collect();
+fn chosen_disk(opt: &Opt, id: &str) -> Step<Choice> {
+    let mut same: Vec<_> = disks(opt)?.into_iter().filter(|c| c.disk.id() == id).collect();
     let (Some(c), true) = (same.pop(), same.is_empty()) else { return Err("không thấy ổ đã chọn, hoặc ổ vừa bị rút ra cắm lại. Hãy chọn lại ổ".into()) };
-    match &c.locked { Some(why) => Err(format!("ổ {} {why}", c.disk.model)), None => Ok(c) }
+    match (&c.locked, &c.conflict) {
+        (Some(why), _) => Err(format!("ổ {} {why}", c.disk.model)),
+        (_, Some(why)) => Err(format!("{why}, mà xoá cả ổ thì mất luôn. Hãy chuyển sang USB hoặc ổ cứng khác rồi chọn lại, hoặc dùng kiểu \"Cài vào một phân vùng\" để chỉ xoá phân vùng Windows")),
+        _ => Ok(c),
+    }
 }
 
 /// Nơi cài.
@@ -82,7 +94,11 @@ pub enum Place { Disk(Choice), Part { disk: Disk, place: Box<pe::Place>, boot: P
 
 impl Place {
     fn new(opt: &Opt) -> Step<Self> {
-        if !opt.contains_key("part") { return chosen_disk(opt).map(Self::Disk); }
+        let Some(part) = opt.get("part") else { return chosen_disk(opt, opt.get("disk").filter(|d| !d.is_empty()).ok_or("thiếu --disk")?).map(Self::Disk) };
+        if let Some(id) = part.strip_prefix(pe::BLANK) {
+            let c = chosen_disk(opt, id)?;
+            return if is_blank(&c.partitions) { Ok(Self::Disk(c)) } else { Err("ổ đã chọn không còn trắng. Hãy chọn lại".into()) };
+        }
         let (disk, place) = pe::chosen(opt)?;
         let boot = pe::boot_for(&place.partition)?;
         Ok(Self::Part { disk, place: Box::new(place), boot })
@@ -146,6 +162,9 @@ impl Plan {
                 notes.push(if matches!(place, Place::Disk(_)) { format!("Bạn chọn khởi động kiểu {}, khác với kiểu WinPE đang chạy. Cài xong phải đặt máy khởi động đúng kiểu này.", if bios { "BIOS (Legacy)" } else { "UEFI" }) }
                     else if bios { "Ổ này khởi động kiểu BIOS (Legacy), còn WinPE đang chạy kiểu UEFI. Nếu máy không bật được CSM/Legacy thì hãy chọn kiểu \"Cài lên cả ổ\".".into() }
                     else { "Ổ này khởi động kiểu UEFI, còn WinPE đang chạy kiểu BIOS (Legacy). Cài xong phải để máy khởi động kiểu UEFI.".into() });
+            }
+            if matches!(place, Place::Disk(_)) && all.iter().any(|p| p.boots && p.disk_number != place.disk().number && !disk::is_external(p.disk_number)) {
+                notes.push(if bios { "Trong máy còn ổ khác khởi động được. Cài xong hãy vào BIOS, đặt ổ này lên đầu thứ tự khởi động." } else { "Trong máy còn ổ khác khởi động được. Cài xong máy tự vào Windows mới, muốn vào Windows ở ổ kia thì chọn trong menu khởi động của máy." }.into());
             }
             if let Place::Part { disk, boot, .. } = &place { if boot.disk_number != disk.number { notes.push("File khởi động nằm ở ổ cứng khác trong máy, sau này không được tháo ổ đó ra.".into()); } }
         }
@@ -244,7 +263,10 @@ impl Plan {
             let bcd = matches!(self.place, Place::Part { .. }).then(|| format!("{boot_root}{}\\BCD", if self.bios { "Boot" } else { "EFI\\Microsoft\\Boot" }));
             pe::retire(stages, bcd.as_deref())?;
         }
-        run(&pe::tool("bcdboot.exe", &windows), &[&format!("{root}Windows"), "/s", boot_root.trim_end_matches('\\'), "/f", if self.bios { "BIOS" } else { "UEFI" }])?;
+        // Dùng bcdboot của chính Windows vừa cài: bản mới hơn (trong WinPE, trong Windows đang chạy) có thể đòi file khởi động ký năm 2023 mà bộ cài cũ không có.
+        let source = format!("{root}Windows");
+        let args = [&*source, "/s", boot_root.trim_end_matches('\\'), "/f", if self.bios { "BIOS" } else { "UEFI" }];
+        run(&windows.join("System32\\bcdboot.exe").to_string_lossy(), &args).or_else(|first| run("bcdboot.exe", &args).map_err(|e| format!("{first}. {e}")))?;
         if self.bios {
             let mut args = vec!["/nt60", boot_root.trim_end_matches('\\'), "/force"];
             // Giữ nguyên mã khởi động của đĩa khi chỉ thay một phân vùng.
@@ -255,7 +277,11 @@ impl Plan {
         let first = if self.bios { "bootmgr" } else { "EFI\\Boot\\bootx64.efi" };
         if !Path::new(&boot_root).join(first).is_file() { return Err(format!("thiếu {first} trên phân vùng khởi động")); }
         for p in [&target, &boot] { volume::flush(&volume_of(p)?).map_err(|e| format!("ghi xuống đĩa: {e}"))?; }
-        if self.pe { report("Đã cài xong", 1.0); return Ok(notes); }
+        if self.pe {
+            // bcdboot /s không ghi gì vào bo mạch chủ: còn Windows ở ổ khác thì máy vẫn vào Windows đó.
+            if !self.bios && !machine::is_bios() { if let Err(e) = efi::boot_first(&boot) { notes.push(format!("Chưa đặt được Windows mới khởi động đầu tiên ({e}). Nếu máy vào Windows khác, hãy vào BIOS đặt ổ {} lên đầu.", self.place.disk().model)); } }
+            report("Đã cài xong", 1.0); return Ok(notes);
+        }
         // Tháo hẳn khỏi Windows này: khởi động nhanh (Fast Startup) không còn giữ gì của ổ.
         for r in [&boot_root, &root] {
             if diskpart(&[format!("select volume {}", &r[..1]), "remove all dismount".into()]).is_err() { notes.push(format!("Chưa ngắt được ổ {} khỏi Windows này. Hãy tắt hẳn máy rồi mới tháo ổ.", &r[..2])); }

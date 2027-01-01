@@ -7,6 +7,8 @@ use std::{fs, path::{Path, PathBuf}};
 
 type Step<T = ()> = Result<T, String>;
 const MIN: u64 = 32 << 30;
+/// Đứng trước mã ổ cứng khi chọn một ổ trắng ở kiểu cài vào một phân vùng.
+pub const BLANK: &str = "trang:";
 
 /// Một phân vùng và lý do không được chọn. None: chọn được.
 #[derive(Clone)]
@@ -17,9 +19,13 @@ pub struct Place {
     /// Windows 10 trở lên nằm trên phân vùng này.
     pub windows: bool,
     pub users: Vec<String>, pub bitlocker: bool, pub locked: Option<String>,
+    /// Đang chứa thứ dùng để cài: bấm chọn được để thấy lý do, chưa cài được.
+    pub conflict: Option<String>,
 }
 
-pub struct Places { pub disk: Disk, pub places: Vec<Place>, pub locked: Option<String> }
+pub struct Places { pub disk: Disk, pub places: Vec<Place>, pub locked: Option<String>,
+    /// Ổ chưa chia phân vùng: mã để chọn dùng cả ổ.
+    pub blank: Option<String> }
 
 /// Thư mục Windows cũ, để lấy lại driver. Bản cũ hơn Windows 10 thì bỏ qua: driver của nó không nên nạp vào bản mới.
 fn old_windows(volume: &str) -> Option<PathBuf> {
@@ -49,19 +55,21 @@ pub fn places(opt: &Opt) -> Step<Vec<Places>> {
     let used = other::busy(&all, opt)?;
     Ok(disk::disks().into_iter().map(|d| {
         let locked = disk_problem(&d).map(String::from);
-        let places = all.iter().filter(|p| p.disk_number == d.number).map(|p| {
+        let mine: Vec<_> = all.iter().filter(|p| p.disk_number == d.number).cloned().collect();
+        let blank = (locked.is_none() && d.size >= MIN && other::is_blank(&mine)).then(|| format!("{BLANK}{}", d.id()));
+        let places = mine.iter().map(|p| {
             let v = volume::find(p);
             let free = v.as_deref().and_then(|v| volume::free_bytes(v).ok());
             let r = &p.reference;
-            let why = used.iter().find(|(q, _)| q.reference == *r && q.disk_number == p.disk_number).map(|(_, w)| *w)
-                .or((p.boots && !r.id.is_mbr()).then_some("là phân vùng khởi động")).or((r.size < MIN).then_some("nhỏ hơn 32 GB")).or(v.is_none().then_some("WinPE không đọc được phân vùng này"));
+            let conflict = used.iter().find(|(q, _)| q.reference == *r && q.disk_number == p.disk_number).map(|(_, w)| other::conflict_text(p, w));
+            let why = (p.boots && !r.id.is_mbr()).then_some("là phân vùng khởi động").or((r.size < MIN).then_some("nhỏ hơn 32 GB")).or(v.is_none().then_some("WinPE không đọc được phân vùng này"));
             Place {
                 id: format!("{}|{}|{}", d.id(), r.offset, r.size), letter: v.as_deref().and_then(volume::letter).and_then(|l| l.chars().next()),
                 used: free.map(|f| r.size.saturating_sub(f)), windows: v.as_deref().is_some_and(|v| old_windows(v).is_some()), users: v.as_deref().map(users).unwrap_or_default(),
-                bitlocker: disk::is_bitlocker(p).unwrap_or(false), locked: locked.clone().or(why.map(String::from)), partition: p.clone(),
+                bitlocker: disk::is_bitlocker(p).unwrap_or(false), locked: locked.clone().or(why.map(String::from)), partition: p.clone(), conflict,
             }
         }).collect();
-        Places { disk: d, places, locked }
+        Places { disk: d, places, locked, blank }
     }).collect())
 }
 
@@ -70,7 +78,11 @@ pub fn chosen(opt: &Opt) -> Step<(Disk, Place)> {
     let id = opt.get("part").ok_or("thiếu --part")?;
     let mut same: Vec<_> = places(opt)?.into_iter().flat_map(|d| { let disk = d.disk; d.places.into_iter().map(move |p| (disk.clone(), p)) }).filter(|(_, p)| p.id == *id).collect();
     let (Some((d, p)), true) = (same.pop(), same.is_empty()) else { return Err("không thấy phân vùng đã chọn. Hãy chọn lại".into()) };
-    match &p.locked { Some(why) => Err(format!("phân vùng này {why}")), None => Ok((d, p)) }
+    match (&p.locked, &p.conflict) {
+        (Some(why), _) => Err(format!("phân vùng này {why}")),
+        (_, Some(why)) => Err(format!("{why}, cài vào đây thì mất luôn. Hãy chọn phân vùng khác, hoặc chuyển sang USB, ổ khác rồi chọn lại")),
+        _ => Ok((d, p)),
+    }
 }
 
 /// Phân vùng khởi động cho Windows mới: trên cùng ổ, không có thì ở ổ khác trong máy.
@@ -167,7 +179,7 @@ pub fn check_tools() -> Step {
     match ["dism.exe", "diskpart.exe"].into_iter().find(|f| !system.join(f).is_file()) { Some(f) => Err(format!("bộ WinPE này thiếu {f}, không cài Windows được. Hãy dùng bộ WinPE khác")), None => Ok(()) }
 }
 
-/// bcdboot, bootsect: WinPE thiếu thì dùng bản nằm trong Windows vừa cài.
+/// bootsect: WinPE thiếu thì dùng bản nằm trong Windows vừa cài.
 pub fn tool(name: &str, windows: &Path) -> String {
     let system = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join("System32").join(name));
     let new = windows.join("System32").join(name);

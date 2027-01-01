@@ -119,7 +119,10 @@ fn steps(stage: &Stage, progress: Progress, committed: &mut bool) -> Step {
         if let Err(e) = copy_tree(&stage.dir.join(name), &Path::new(&after).join(name)) { stage.log(&format!("mang-loi {name}: {e}")); }
     }
     progress("Đang tạo khởi động", 1.0);
-    exec(stage, "bcdboot.exe", &[&format!("{root}Windows"), "/s", boot_root.trim_end_matches('\\'), "/f", if job.boot.id.is_mbr() { "BIOS" } else { "UEFI" }])?;
+    // bcdboot của chính Windows vừa cài: bản mới hơn trong WinPE có thể đòi file khởi động ký năm 2023 mà bộ cài cũ không có.
+    let source = format!("{root}Windows");
+    let args = [&*source, "/s", boot_root.trim_end_matches('\\'), "/f", if job.boot.id.is_mbr() { "BIOS" } else { "UEFI" }];
+    exec(stage, &format!("{root}Windows\\System32\\bcdboot.exe"), &args).or_else(|_| exec(stage, "bcdboot.exe", &args))?;
     // Windows mới phải nằm trên đĩa trước khi ghi nhận là đã cài.
     flush(&target.volume, "phân vùng cài")?;
     flush(&boot.volume, "phân vùng khởi động")?;
