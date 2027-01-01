@@ -2,3 +2,4 @@
 *.wim
 *.iso
 *.esd
+__pycache__/
