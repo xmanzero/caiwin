@@ -214,7 +214,7 @@ try:
     bad = [k for k, h in want.items() if got.get(k) != h]; extra = [k for k in got if k not in want and k not in ("manifest.json", "danh-sach.txt", "chrome-ho-so.json")]
     print("thieu hoac sai:", bad, "\nthua:", extra); checks["tung file giong goc"] = not bad and len(want) > 0; checks["khong co file thua"] = not extra
     checks["Windows cu khong bi sua"] = old == vm.parts() and vm.decoy_ok()
-    if kind != "chep":
+    if kind in ("cai", "cai-bl", "hong"):
         checks["cai"] = "ma=0" in part.get("cai", "") and "XONG" in part.get("cai", "")
         if not checks["cai"]: raise SystemExit(1)
         vm.start(pe=False); wlog = lambda: vm.on_part(win[0], win[1], "ro", "ntfscat", "-f", "@", "ProgramData/CaiWin/caiwin.log"); end = time.time() + 1200
