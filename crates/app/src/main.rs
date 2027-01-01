@@ -30,7 +30,8 @@ fn capture(ui: &MainWindow, dir: String) {
 fn choice(ui: &MainWindow) -> Choice {
     let s = ui.global::<S>();
     let mut pick: Vec<String> = [s.get_apps(), s.get_tweaks(), s.get_bloat()].iter().flat_map(|l| l.iter()).filter(|i| i.on).map(|i| i.id.into()).collect();
-    let copy: Vec<String> = [s.get_folders(), s.get_programs(), s.get_copy_drivers()].iter().flat_map(|l| l.iter()).filter(|i| i.on).map(|i| i.id.into()).collect();
+    let copy: Vec<String> = [s.get_folders(), s.get_programs(), s.get_extras(), s.get_copy_drivers()].iter().flat_map(|l| l.iter()).filter(|i| i.on).map(|i| i.id.into()).collect();
+    let left: Vec<String> = [s.get_folders(), s.get_programs(), s.get_extras()].iter().flat_map(|l| l.iter()).filter(|i| !i.on).map(|i| i.note.split_once("Nằm ở ").map_or(i.name.to_string(), |(_, at)| format!("{} (ở {at})", i.name))).collect();
     pick.extend(s.get_offices().row_data(s.get_office() as usize).filter(|o| !o.id.is_empty()).map(|o| {
         let parts: Vec<_> = s.get_parts().iter().filter(|p| p.on).map(|p| p.id).collect();
         format!("{}:{}", o.id, parts.join("+"))
@@ -40,6 +41,7 @@ fn choice(ui: &MainWindow) -> Choice {
         drivers: s.get_drivers().into(), driver_dir: s.get_driver_dir().into(), keys: s.get_keys().into(),
         other: s.get_other(), disk: s.get_disk().into(), pe: s.get_pe(), place: s.get_place().into(), bios: s.get_bios(),
         pc: s.get_pc().into(), user: s.get_user().into(), password: s.get_password().into(), no_encrypt: s.get_no_encrypt(), pick: pick.join(","), copy, copy_to: s.get_copy_to().into(), auto_copy: s.get_auto_copy(),
+        old: s.get_old().into(), old_root: s.get_old_root().into(), account: s.get_account().into(), kept: s.get_kept().into(), left,
     }
 }
 
@@ -109,6 +111,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let Some(ui) = weak.upgrade() else { return };
         let Some(d) = rfd::FileDialog::new().set_title("Chọn nơi lưu").set_parent(&ui.window().window_handle()).pick_folder() else { return };
         ui.global::<S>().set_copy_to(d.to_string_lossy().as_ref().into());
+        ui.global::<S>().set_kept("".into());
         refresh();
     }});
     let begin = { let (weak, send, stop) = (ui.as_weak(), send.clone(), stop.clone()); move |title: &str, task: &dyn Fn(Choice) -> Task| {
@@ -125,7 +128,18 @@ fn main() -> Result<(), slint::PlatformError> {
     s.on_restore({ let (weak, begin) = (ui.as_weak(), begin.clone()); move || {
         let Some(ui) = weak.upgrade() else { return };
         let Some(d) = rfd::FileDialog::new().set_title("Chọn bản sao lưu, trong thư mục CaiWin-SaoLuu").set_parent(&ui.window().window_handle()).pick_folder() else { return };
-        begin("Đang khôi phục", &|_| Task::Restore(d.clone()));
+        begin(if ui.global::<S>().get_pe() { "Đang mở bản sao lưu" } else { "Đang khôi phục" }, &|c| if c.pe { Task::Keep(d.clone(), c) } else { Task::Restore(d.clone()) });
+    }});
+    s.on_pick_old({ let (weak, send) = (ui.as_weak(), send.clone()); move |old, account| {
+        let Some(ui) = weak.upgrade() else { return };
+        let s = ui.global::<S>();
+        s.set_old(old); s.set_account(account); s.set_kept("".into()); s.set_busy(true);
+        let _ = send.send(Task::Old(choice(&ui)));
+    }});
+    s.on_unlock({ let (weak, send) = (ui.as_weak(), send.clone()); move |l| {
+        let Some(ui) = weak.upgrade() else { return };
+        ui.global::<S>().set_busy(true);
+        if let Some(l) = l.chars().next() { let _ = send.send(Task::Unlock(l, ui.global::<S>().get_unlock_key().into(), choice(&ui))); }
     }});
     s.on_save_keys({ let (weak, send) = (ui.as_weak(), send.clone()); move || {
         let Some(ui) = weak.upgrade() else { return };

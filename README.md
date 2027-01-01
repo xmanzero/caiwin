@@ -76,7 +76,16 @@ Chép cả thư mục caiwin.net (kèm `kho` nếu có) vào USB hoặc ổ cứ
 - **Cài vào một phân vùng:** chỉ xoá phân vùng được chọn, giữ nguyên các ổ còn lại.
 - **Cài lên cả ổ:** xoá và chia lại toàn bộ ổ cứng.
 
-Đừng rút ổ chứa bộ cài và đừng tắt máy khi đang cài. Nếu lỡ mất điện thì Windows cũ đã mất, vào lại WinPE và cài lại. Chế độ này chưa có sao lưu dữ liệu.
+Đừng rút ổ chứa bộ cài và đừng tắt máy khi đang cài. Nếu lỡ mất điện thì Windows cũ đã mất, vào lại WinPE và cài lại.
+
+**Sao lưu trong WinPE:** caiwin.net đọc thẳng dữ liệu của Windows cũ, kể cả khi Windows đó không khởi động được nữa.
+
+- Bật "Sao lưu trước khi xoá, cài xong tự khôi phục" ở tab Cài Windows và chọn nơi lưu. Hoặc mở tab Sao lưu, bấm "Sao lưu ngay" để chỉ cứu dữ liệu, không cài gì.
+- Dữ liệu của tài khoản chính tự về Windows mới: Desktop, Documents, Downloads, ảnh, nhạc, video, Zalo, dấu trang và lịch sử Chrome.
+- Tài khoản khác, thư mục lạ ở gốc ổ như `C:\KeToan`, OneDrive và thư mục tự tạo của tài khoản chỉ nằm trong bản sao lưu, cần thì tự chép.
+- Không lấy được: mật khẩu Wi-Fi, mật khẩu Chrome, file OneDrive chưa tải về máy. Dữ liệu phần mềm nằm chỗ khác, như SQL Server hoặc email Outlook, cũng không được lấy.
+- Ổ đang khoá BitLocker thì phải nhập mã khôi phục 48 số của khách.
+- Để ổ chứa bản sao lưu cắm vào máy tới khi Windows mới khôi phục xong.
 
 ## Tự thêm phần mềm, bộ cài
 

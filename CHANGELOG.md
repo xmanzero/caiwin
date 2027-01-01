@@ -2,6 +2,14 @@
 
 Số phiên bản: `0.1.1` là sửa lỗi, `0.2.0` là thêm chức năng. Mỗi bản phát hành phải có một mục ở đây.
 
+## 0.4.0
+
+- **Sao lưu ngay trong WinPE:** lấy Desktop, Documents, Downloads, ảnh, nhạc, video, Zalo, Chrome và driver từ Windows cũ, kể cả khi Windows đó không khởi động được. Dùng riêng để cứu dữ liệu, hoặc bật "Sao lưu trước khi xoá" để cài xong tự khôi phục.
+- Chọn được tài khoản chính. Tài khoản khác, thư mục lạ ở gốc ổ (ví dụ `C:\KeToan`) và các thư mục khác của tài khoản chỉ sao lưu, không tự chép lại.
+- Ổ C: cũ đang khoá BitLocker: nhập mã khôi phục 48 số để đọc dữ liệu.
+- Có file không đọc được thì dừng trước khi xoá, hiện danh sách, người cài phải đồng ý mới cài tiếp.
+- Khi khôi phục, chờ ổ chứa bản sao lưu tới 3 phút thay vì 1 phút.
+
 ## 0.3.0
 
 - **Cài thẳng trong WinPE:** mở caiwin.net từ USB hoặc ổ cứng di động khi máy đang ở WinPE thì cài luôn, không cần chỗ trống trên ổ cũ, không phải khởi động lại giữa chừng. Chọn "Cài vào một phân vùng" (giữ các ổ còn lại) hoặc "Cài lên cả ổ". Xong thì máy tự khởi động lại.

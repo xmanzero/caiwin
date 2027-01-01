@@ -427,3 +427,19 @@ Trước bản 0.3.0, mở caiwin trong WinPE vẫn đòi vùng tạm trên ổ 
 - Mất điện sau khi xoá: Windows cũ đã mất, vào lại WinPE và cài lại. Chấp nhận, vì người dùng đang có sẵn WinPE và bộ cài.
 
 Kiểm tra: `test-winpe.py part|part-hen|part-bl|disk` (WinPE gốc, `DIA=|-mbr|-mbr1`, `BO=w10.esd|w11.esd|iso`), và bấm tay giao diện trong Hiren's BootCD PE 2.0.3. Ổ C: cũ đang khoá BitLocker: cài được (máy ảo). Chưa thử: máy thật, VMD.
+
+## 25. Sao lưu từ Windows cũ trong WinPE (01/01/2027)
+
+**Chủ dự án chốt:** chép được nhiều tài khoản nhưng chỉ một tài khoản chính tự khôi phục; thư mục lạ ở gốc ổ chỉ sao lưu, không tự chép lại; ô sao lưu bật sẵn khi thấy Windows cũ có tài khoản.
+
+- `old.rs` tìm Windows cũ theo `Users\*\NTUSER.DAT`, không đòi Windows đó còn chạy được. Tài khoản dùng gần đây nhất là tài khoản chính mặc định.
+- Registry đọc bằng `hive.rs` tự viết, không nạp bằng `reg load`: lệnh đó ghi vào file của khách. Không áp dụng nhật ký `.LOG`.
+- Thư mục đã chuyển đi nơi khác: đọc `User Shell Folders` của tài khoản, đổi ký tự ổ của Windows cũ sang phân vùng thật qua `MountedDevices`. Không tìm thấy thì tính là thiếu, không im lặng bỏ qua.
+- OneDrive: WinPE không có bộ lọc đám mây. File, thư mục mang nhãn đám mây phải mở bằng `FILE_FLAG_OPEN_REPARSE_POINT`. File chưa tải đọc ra toàn số 0 mà không báo lỗi, nên phải hỏi các đoạn có thật trên đĩa rồi mới chép.
+- Đọc mọi file bất kể phân quyền nhờ `SeBackupPrivilege`.
+- Không cho lưu lên chính ổ Windows cũ. Ổ nhận bản sao lưu bị khoá, không chọn làm ổ cài được. Ổ FAT32 mà có file từ 4 GB thì báo trước khi chép.
+- Sao lưu xong thì nhớ bản đó (`kept`): cài hỏng sau khi xoá thì lần cài lại vẫn khôi phục được. Đổi lựa chọn thì bỏ. Nút "Dùng bản đã sao lưu" để chọn lại sau khi khởi động lại WinPE.
+- BitLocker: mở bằng `manage-bde -unlock`. Ổ đang mở khoá mà format thì vẫn còn mã hoá và Windows mới sẽ đòi mã, nên khoá lại trước khi format và kiểm tra lại sau đó.
+- Mật khẩu Wi-Fi mã hoá theo Windows cũ nên không lấy. Chưa lấy: `Windows.old`, tài khoản để ở ngoài `Users`.
+
+Kiểm tra: `test-sao-luu-pe.py chep|cai|cai-bl`, và bấm tay giao diện trong Hiren's BootCD PE.

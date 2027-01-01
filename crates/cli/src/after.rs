@@ -111,6 +111,7 @@ pub fn apply(c: &Catalog, payload: &Path, work: &Path, report: Report) -> Outcom
     // Trước khi cài phần mềm: Zalo, Chrome mới cài sẽ thấy sẵn dữ liệu cũ.
     if let Some(r) = &c.restore {
         let left: Vec<_> = r.items.iter().filter(|i| !done(&restore_id(&i.id))).collect();
+        if let Some(i) = left.first() { report(at(&restore_id(&i.id)), &Status::Running); } // tìm ổ có thể lâu
         let dir = if left.is_empty() { Err(String::new()) } else { backup::locate(r) };
         for i in left {
             report(at(&restore_id(&i.id)), &Status::Running);

@@ -24,7 +24,7 @@ pub fn sizes() -> Step<Vec<(Class, u64)>> {
 }
 
 /// Các gói hãng thứ ba trong một thư mục Windows, đang chạy hay không đều được: thư mục gói, nhóm, dung lượng.
-fn packages(windows: &Path) -> Step<Vec<(PathBuf, Class, u64)>> {
+pub(crate) fn packages(windows: &Path) -> Step<Vec<(PathBuf, Class, u64)>> {
     let list = |p: &Path| fs::read_dir(p).map(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>()).map_err(|e| format!("đọc {}: {e}", p.display()));
     let is_inf = |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("inf"));
     let oem: HashMap<Vec<u8>, Class> = list(&windows.join("INF"))?.into_iter().filter(is_inf)

@@ -8,6 +8,7 @@ pub mod catalog;
 pub mod disk;
 pub mod dism;
 pub mod drive;
+pub mod hive;
 pub mod inf;
 pub mod job;
 pub mod unattend;

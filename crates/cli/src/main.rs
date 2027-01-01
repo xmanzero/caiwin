@@ -11,6 +11,7 @@
 //!       caiwin-cli bitlocker [--save THU-MUC | --decrypt E] [--target C]
 //!                    ổ dữ liệu đang bật BitLocker: lưu mã khôi phục, hoặc tắt hẳn. Lưu rồi thì thêm
 //!                    --bitlocker-keys FILE vào plan, prepare
+//!       caiwin-cli unlock --drive C --key 48-SO   (trong WinPE) mở khoá ổ BitLocker để sao lưu
 //!       caiwin-cli cancel --stage D
 //!       caiwin-cli disks [--iso F]      các ổ cứng, và ổ nào cài được để mang sang máy khác
 //!       caiwin-cli plan-disk|install-disk --disk ID --iso F --index N [--boot uefi|bios] [--unattend F] [--driver-dir D] [--pick ...]
@@ -26,6 +27,7 @@
 //!       caiwin-cli download --pick ...  tải trước vào kho
 //!       caiwin-cli apply --pick ...     làm ngay trên Windows đang chạy, không cài lại
 //!       caiwin-cli backup [--to THU-MUC --pick MA,...]   không có --to: chỉ liệt kê và tính dung lượng
+//!                    (trong WinPE) lấy từ Windows cũ: thêm [--windows ID] [--user TEN], không ghi thì lấy tài khoản dùng gần đây nhất
 //!       caiwin-cli restore --from THU-MUC-SAO-LUU [--pick MA,...]
 //!       (prepare --restore THU-MUC-SAO-LUU: tự khôi phục vào Windows mới)
 //!       caiwin-cli sau-cai   (chạy từ ProgramData\CaiWin, trong Windows mới)
@@ -68,6 +70,7 @@ fn run() -> Result<(), String> {
         "drives" => prepare::drives(&opt).map(|all| for d in all {
             println!("{}:  trống {:.1} GB  {}", d.letter, d.free as f64 / (1u64 << 30) as f64, d.problem(0).unwrap_or("dùng được".into()));
         }),
+        "unlock" => pe::unlock(opt.get("drive").and_then(|d| d.chars().next()).ok_or("thiếu --drive")?, opt.get("key").ok_or("thiếu --key")?),
         "bitlocker" => {
             let letter = |k: &str| opt.get(k).and_then(|v| v.chars().next()).map(|c| c.to_ascii_uppercase());
             let target = letter("target").unwrap_or('C');
@@ -99,15 +102,17 @@ fn run() -> Result<(), String> {
             println!("Lỗi: {}. Cần khởi động lại: {}", out.failed, out.reboot);
             Ok(()) }
         "backup" => {
-            let ids = |all: Vec<&'static str>| opt.get("pick").map_or(all.clone(), |p| all.into_iter().filter(|i| p.split(',').any(|x| x == *i)).collect());
-            let all = backup::sources('C');
+            let from = backup::origin(opt.get("windows").map(String::as_str), opt.get("user").map(String::as_str))?;
+            if let backup::Origin::Old { windows: w, main } = &from { println!("Windows cũ: {} máy {} ({}), tài khoản chính {main}, có {}", w.root.display(), w.pc, w.id, w.accounts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")); }
+            let all = backup::sources(&from, 'C');
+            let ids: Vec<&str> = all.iter().map(|s| s.id.as_str()).filter(|i| opt.get("pick").is_none_or(|p| p.split(',').any(|x| x == *i))).collect();
             let Some(to) = opt.get("to") else {
-                let sizes = backup::sizes(&all.iter().map(|s| s.id).collect::<Vec<_>>());
-                for s in &all { println!("{:<12} {:>8} MB  {}{}  {}", s.id, sizes[s.id] >> 20, if s.recommend { "* " } else { "  " }, s.name, s.note); }
+                let sizes = backup::sizes(&from, &all.iter().map(|s| s.id.as_str()).collect::<Vec<_>>());
+                for s in &all { println!("{:<12} {:>8} MB  {}{}  {}", s.id, sizes[&s.id] >> 20, if s.recommend { "* " } else { "  " }, s.name, s.note); }
                 return Ok(());
             };
             let last = RefCell::new(String::new());
-            let (dir, m) = backup::backup(std::path::Path::new(to), &ids(all.iter().map(|s| s.id).collect()), &|step, _| { if *last.borrow() != step { println!("{step}"); step.clone_into(&mut last.borrow_mut()); } true })?;
+            let (dir, m) = backup::backup(&from, std::path::Path::new(to), &ids, &|step, _| { if *last.borrow() != step { println!("{step}"); step.clone_into(&mut last.borrow_mut()); } true })?;
             for i in &m.items { println!("{:<12} {} file, {} MB", i.id, i.files, i.bytes >> 20); }
             for f in &m.missed { println!("THIEU: {f}"); }
             println!("SAO LUU XONG: {} (thiếu {}, trên đám mây {})", dir.display(), m.missed.len(), m.cloud);
@@ -115,7 +120,7 @@ fn run() -> Result<(), String> {
         "restore" => { let dir = std::path::PathBuf::from(opt.get("from").ok_or("thiếu --from")?);
             let m = backup::open(&dir)?;
             let mut bad = 0;
-            for i in m.items.iter().filter(|i| i.files > 0 && opt.get("pick").is_none_or(|p| p.split(',').any(|x| x == i.id))) {
+            for i in m.items.iter().filter(|i| i.files > 0 && !i.by_hand && opt.get("pick").is_none_or(|p| p.split(',').any(|x| x == i.id))) {
                 match backup::restore(&dir, &i.id, &|_, _| true) { Ok(n) => println!("{}: xong {n}", i.id), Err(e) => { bad += 1; println!("{}: LOI {e}", i.id); } }
             }
             println!("KHOI PHUC XONG: {bad} lỗi");

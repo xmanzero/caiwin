@@ -41,7 +41,7 @@ pub(crate) fn busy(all: &[Partition], opt: &Opt) -> Step<Vec<(Partition, &'stati
     if machine::is_winpe() { if let Some(p) = system_letter().and_then(|l| partition_of(all, l).ok()) { used.push((p, "đang chạy WinPE")); } }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     if let Some(p) = partition_with(all, &exe)? { used.push((p, "đang chứa chương trình caiwin.net")); }
-    for (key, why) in [("iso", "đang chứa bộ cài Windows"), ("image", "đang chứa bộ cài Windows"), ("driver-dir", "đang chứa thư mục driver")] {
+    for (key, why) in [("iso", "đang chứa bộ cài Windows"), ("image", "đang chứa bộ cài Windows"), ("driver-dir", "đang chứa thư mục driver"), ("restore", "đang chứa bản sao lưu"), ("save-to", "là nơi lưu bản sao lưu")] {
         if let Some(path) = opt.get(key).filter(|p| !p.is_empty()) { if let Some(p) = partition_with(all, Path::new(path))? { used.push((p, why)); } }
     }
     Ok(used)
@@ -124,7 +124,9 @@ impl Plan {
         let old = match pe::windows_on(place.disk().number, match &place { Place::Part { place, .. } => Some(&place.partition), Place::Disk(_) => None }) { Some(w) if keep != Keep::None => drivers::offline(&w, keep)?, _ => Vec::new() };
         let kept: u64 = old.iter().map(|(_, n)| n).sum();
         if kept > 0 { pe::work_dir(opt, kept, |p| place.wipes(p))?; }
-        let need = image.bytes + 10 * GB + store::size(&chosen)?.0 + kept + extra.as_deref().map_or(Ok(0), drivers::size)?;
+        // Dữ liệu khôi phục cũng phải vừa.
+        let back = match opt.get("restore") { Some(d) => crate::backup::open(Path::new(d))?.items.iter().filter(|i| !i.by_hand).map(|i| i.bytes).sum(), None => 0 };
+        let need = image.bytes + 10 * GB + back + store::size(&chosen)?.0 + kept + extra.as_deref().map_or(Ok(0), drivers::size)?;
         if need > place.size() { return Err(format!("{} quá nhỏ, cần ít nhất {:.0} GB", place.name(), need as f64 / 1e9)); }
         if bios && matches!(place, Place::Disk(_)) && place.size() > MBR_MAX { return Err("máy BIOS đời cũ không khởi động được từ ổ lớn hơn 2 TB theo cách này. Hãy chọn UEFI hoặc dùng ổ nhỏ hơn".into()); }
         let mut notes = Vec::new();
@@ -133,6 +135,7 @@ impl Plan {
         if bios && build >= 26100 { notes.push("Máy nhận ổ phải có CPU hỗ trợ SSE4.2, máy quá cũ sẽ không khởi động được bản Windows này.".into()); }
         let locked = |p: &Partition| disk::is_bitlocker(p).unwrap_or(false);
         let all = disk::partitions();
+        if let Some(d) = opt.get("restore") { if partition_with(&all, Path::new(d))?.is_none_or(|p| locked(&p)) { return Err("bản sao lưu phải nằm trên ổ cắm vào máy này và không bật BitLocker, không thì Windows mới không tự mở được".into()); } }
         if all.iter().any(|p| place.wipes(p) && locked(p)) { notes.push(format!("{} đang có dữ liệu mã hoá BitLocker, xoá rồi không lấy lại được.", place.name())); }
         if pe {
             for p in all.iter().filter(|p| !place.wipes(p) && locked(p)) {
@@ -272,7 +275,7 @@ impl fmt::Display for Plan {
         writeln!(f, "File cài: {} (bản số {}: {})", self.source.image.display(), self.index, self.edition)?;
         for n in &self.notes { writeln!(f, "CHÚ Ý: {n}")?; }
         if self.pe { writeln!(f, "Driver của Windows cũ: {}, {} gói, {} MB", self.keep.label(), self.old.len(), self.old_drivers().1 >> 20)?; }
-        write!(f, "Khởi động: {}. Driver thêm: {}. Sau khi cài: {} phần mềm, {} tuỳ chỉnh, gỡ {} ứng dụng", if self.bios { "BIOS cũ" } else { "UEFI" }, self.extra.as_ref().map_or("không nạp".into(), |d| d.display().to_string()), self.chosen.apps.len() + self.chosen.office.len(), self.chosen.tweaks.len(), self.chosen.bloat.len())
+        write!(f, "Khởi động: {}. Driver thêm: {}. Sau khi cài: {} phần mềm, {} tuỳ chỉnh, gỡ {} ứng dụng, khôi phục {} mục", if self.bios { "BIOS cũ" } else { "UEFI" }, self.extra.as_ref().map_or("không nạp".into(), |d| d.display().to_string()), self.chosen.apps.len() + self.chosen.office.len(), self.chosen.tweaks.len(), self.chosen.bloat.len(), self.chosen.restore.as_ref().map_or(0, |r| r.items.len()))
     }
 }
 
@@ -280,10 +283,13 @@ impl fmt::Display for Plan {
 fn format(p: &Partition) -> Result<(), (bool, String)> {
     let l = letter_of(p).map_err(|e| (false, e))?;
     if !volume::from_letter(l).is_ok_and(|v| volume::is_on(&v, p)) { return Err((false, format!("ký tự ổ {l}: không khớp phân vùng đã chọn"))); }
+    pe::lock_again(p, l).map_err(|e| (false, e))?;
     let files = || fs::read_dir(format!("{l}:\\")).map(|d| d.flatten().map(|e| e.file_name()).collect::<Vec<_>>()).ok();
     let before = files();
     diskpart(&[format!("select volume {l}"), "format fs=ntfs quick label=\"Windows\" override".into()])
-        .map_err(|e| format!("không xoá được ổ {l}:, có thể WinPE đang dùng ổ này. Hãy đóng các chương trình khác rồi thử lại ({e})")).map_err(|e| (files() != before, e))
+        .map_err(|e| format!("không xoá được ổ {l}:, có thể WinPE đang dùng ổ này. Hãy đóng các chương trình khác rồi thử lại ({e})")).map_err(|e| (files() != before, e))?;
+    if disk::is_bitlocker(p).unwrap_or(false) { return Err((true, format!("ổ {l}: vẫn còn mã hoá BitLocker sau khi xoá. Hãy chọn \"Cài lên cả ổ\""))); }
+    Ok(())
 }
 
 /// Xoá và chia lại cả ổ. Trả về (phân vùng khởi động, phân vùng Windows).

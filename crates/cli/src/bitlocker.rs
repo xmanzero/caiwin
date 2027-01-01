@@ -108,6 +108,15 @@ pub fn save(dir: &Path, target: char) -> Step<PathBuf> {
 }
 
 /// Các cặp (ID, mã 48 số) đúng dạng trong file đã lưu.
+/// Mã khôi phục gõ tay: bỏ dấu cách, gạch nối; đúng thì trả về dạng 8 nhóm. Mỗi nhóm luôn chia hết cho 11 nên bắt được lỗi gõ.
+pub fn tidy(text: &str) -> Step<String> {
+    let digits: String = text.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+    if digits.len() != 48 || !digits.bytes().all(|b| b.is_ascii_digit()) { return Err(format!("mã khôi phục phải đủ 48 số, đang có {}", digits.chars().count())); }
+    let groups: Vec<&str> = (0..8).map(|n| &digits[n * 6..n * 6 + 6]).collect();
+    if let Some(n) = groups.iter().position(|g| g.parse::<u32>().map_or(true, |v| v % 11 != 0)) { return Err(format!("nhóm số thứ {} ({}) gõ sai", n + 1, groups[n])); }
+    Ok(groups.join("-"))
+}
+
 fn pairs(text: &str) -> Vec<(String, String)> {
     let mut id = String::new();
     text.lines().filter_map(|l| {
@@ -161,6 +170,12 @@ mod tests {
     use super::*;
     const KEY: &str = "111111-222222-333333-444444-555555-666666-777777-888888";
     fn drive(letter: &str, protect: u32, lock: u32, conv: u32) -> Drive { Drive { id: letter.into(), letter: Some(letter.into()), protect, lock, conv, percent: 40, keys: vec![Key { id: "{A}".into(), password: String::new() }] } }
+    #[test] fn bat_loi_go_ma_khoi_phuc() {
+        let good = "000011-000022 000033000044-000055-000066-000077-000088";
+        assert_eq!(tidy(good).unwrap(), "000011-000022-000033-000044-000055-000066-000077-000088");
+        assert!(tidy(&good.replace("000044", "000045")).unwrap_err().contains("thứ 4"));
+        assert!(tidy("123").is_err());
+    }
     #[test] fn chi_nhan_ma_du_48_so() {
         assert_eq!(pairs(&format!("Ổ E:\r\nID: {{A}}\r\nMã: {KEY}\r\n")), [("{A}".to_string(), KEY.to_string())]);
         assert!(pairs("ID: {A}\r\nMã: \r\n").is_empty() && pairs(&format!("ID: {{A}}\r\nMã: {}\r\n", &KEY[1..])).is_empty());

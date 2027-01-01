@@ -1,8 +1,8 @@
 //! Sao lưu và khôi phục: driver theo nhóm, Wi-Fi, thư mục của người dùng, Chrome, Zalo.
 //! Bản sao lưu chỉ được coi là đủ khi có manifest.json, và file đó chỉ được ghi sau khi đọc lại, đối chiếu mọi file.
-use crate::drivers;
+use crate::{drivers, old};
 use caiwin_core::{catalog::{Restore, RestoreItem}, inf::Class};
-use caiwin_winsys::{machine, volume};
+use caiwin_winsys::{file, machine, volume};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs::{self, File}, io::{Read, Write}, os::windows::fs::{MetadataExt, OpenOptionsExt}, path::{Path, PathBuf}, process::Stdio};
@@ -16,12 +16,17 @@ const LIST: &str = "danh-sach.txt";
 const VERSION: u32 = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Group { Driver, Folder, App }
+pub enum Group { Driver, Folder, App, /// Chỉ có ở Windows cũ: tài khoản khác, thư mục lạ. Không tự khôi phục.
+    Extra }
 
-pub struct Source { pub id: &'static str, pub name: &'static str, pub note: String, pub group: Group, pub recommend: bool }
+pub struct Source { pub id: String, pub name: String, pub note: String, pub group: Group, pub recommend: bool }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Saved { pub id: String, pub name: String, pub files: u64, pub bytes: u64 }
+pub struct Saved {
+    pub id: String, pub name: String, pub files: u64, pub bytes: u64,
+    /// Người dùng tự chép từ bản sao lưu, không tự khôi phục.
+    #[serde(default)] pub by_hand: bool,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
@@ -39,7 +44,7 @@ pub struct Manifest {
 const DRIVERS: [(&str, &str, Class); 6] = [("d-mang", "Driver mạng, Wi-Fi", Class::Net), ("d-hinh", "Driver đồ hoạ", Class::Display), ("d-tieng", "Driver âm thanh", Class::Media),
     ("d-odia", "Driver ổ cứng, IRST/VMD", Class::Storage), ("d-khac", "Driver USB, Bluetooth, khác", Class::Other), ("d-mayin", "Driver máy in", Class::Printer)];
 /// Tên giá trị trong "User Shell Folders".
-const FOLDERS: [(&str, &str, &str); 6] = [("t-desktop", "Desktop", "Desktop"), ("t-documents", "Documents", "Personal"), ("t-downloads", "Downloads", "{374DE290-123F-4565-9164-39C4925E467B}"),
+pub(crate) const FOLDERS: [(&str, &str, &str); 6] = [("t-desktop", "Desktop", "Desktop"), ("t-documents", "Documents", "Personal"), ("t-downloads", "Downloads", "{374DE290-123F-4565-9164-39C4925E467B}"),
     ("t-pictures", "Pictures", "My Pictures"), ("t-videos", "Videos", "My Video"), ("t-music", "Music", "My Music")];
 /// Mật khẩu và phiên đăng nhập của Chrome bị mã hoá theo Windows cũ nên không chép.
 const CHROME: [&str; 6] = ["Bookmarks", "History", "Favicons", "Top Sites", "Shortcuts", "Custom Dictionary.txt"];
@@ -48,81 +53,171 @@ const ZALO_SKIP: [&str; 13] = ["Cache", "Code Cache", "GPUCache", "DawnCache", "
 
 pub fn is_driver(id: &str) -> bool { DRIVERS.iter().any(|d| d.0 == id) }
 fn env(name: &str) -> PathBuf { PathBuf::from(std::env::var_os(name).unwrap_or_default()) }
-fn chrome_dir() -> PathBuf { env("LOCALAPPDATA").join("Google\\Chrome\\User Data") }
-fn zalo_dir() -> PathBuf { env("APPDATA").join("ZaloData") }
-fn folder(id: &str) -> Option<PathBuf> { FOLDERS.iter().find(|f| f.0 == id).map(|f| machine::user_folder(f.2).map_or_else(|| env("USERPROFILE").join(f.1), PathBuf::from)) }
 
-fn chrome_profiles() -> Vec<String> {
-    let mut all: Vec<_> = fs::read_dir(chrome_dir()).into_iter().flatten().flatten().filter(|e| e.path().join("Preferences").is_file())
-        .map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n == "Default" || n.starts_with("Profile ")).collect();
-    all.sort();
-    all
+/// Nơi chứa dữ liệu của một tài khoản.
+pub struct Home {
+    pub dir: PathBuf, pub folders: Vec<(&'static str, PathBuf)>, pub roaming: PathBuf, pub local: PathBuf,
+    /// Của Windows không chạy: đọc bằng file.rs.
+    pub raw: bool,
+    /// Thư mục đã chuyển đi nơi khác mà không tìm thấy.
+    pub lost: Vec<(&'static str, String)>,
 }
+
+impl Home {
+    /// Tài khoản đang đăng nhập.
+    pub fn live() -> Self {
+        let dir = env("USERPROFILE");
+        Self { folders: FOLDERS.iter().map(|f| (f.0, machine::user_folder(f.2).map_or_else(|| dir.join(f.1), PathBuf::from))).collect(), dir, roaming: env("APPDATA"), local: env("LOCALAPPDATA"), raw: false, lost: Vec::new() }
+    }
+    fn folder(&self, id: &str) -> Option<&PathBuf> { self.folders.iter().find(|f| f.0 == id).map(|f| &f.1) }
+    fn chrome(&self) -> PathBuf { self.local.join("Google\\Chrome\\User Data") }
+    fn zalo(&self) -> PathBuf { self.roaming.join("ZaloData") }
+    fn profiles(&self) -> Vec<String> {
+        let mut all: Vec<_> = fs::read_dir(self.chrome()).into_iter().flatten().flatten().filter(|e| e.path().join("Preferences").is_file())
+            .map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n == "Default" || n.starts_with("Profile ")).collect();
+        all.sort();
+        all
+    }
+    fn collect(&self, id: &str) -> Found {
+        let mut f = Found { raw: self.raw, ..Found::default() };
+        match id {
+            "zalo" => f.walk(&self.zalo(), Path::new(""), &|p| p.parent() == Some(&self.zalo()) && p.file_name().is_some_and(|n| ZALO_SKIP.iter().any(|s| n.eq_ignore_ascii_case(s)))),
+            "chrome" => for p in self.profiles() { for name in CHROME {
+                let from = self.chrome().join(&p).join(name);
+                if let Ok(m) = fs::metadata(&from) { f.files.push(Entry { from, rel: Path::new(&p).join(name), bytes: m.len(), raw: false }); }
+            } },
+            REST => f.walk(&self.dir, Path::new(""), &|p| self.folders.iter().any(|f| f.1 == p) || p.parent() == Some(&self.dir) && p.file_name().is_some_and(|n| {
+                let n = n.to_string_lossy().to_lowercase();
+                n.starts_with("ntuser") || ["appdata", "links", "searches", "favorites", "microsoftedgebackups", "intelgraphicsprofiles"].contains(&n.as_str())
+            })),
+            _ => if let Some(d) = self.folder(id) { f.walk(d, Path::new(""), &|_| false); }
+        }
+        f
+    }
+    /// Mọi thứ của tài khoản này, mỗi loại một thư mục con.
+    fn everything(&self) -> Found {
+        let mut all = Found::default();
+        for (id, name) in FOLDERS.iter().map(|f| (f.0, f.1)).chain([("zalo", "Zalo"), ("chrome", "Chrome"), (REST, "Khac")]) {
+            if id == "zalo" && !self.zalo().is_dir() { continue; }
+            let mut f = self.collect(id);
+            for e in &mut f.files { e.rel = Path::new(name).join(&e.rel); }
+            all.files.append(&mut f.files); all.missed.append(&mut f.missed); all.cloud += f.cloud;
+        }
+        all.missed.extend(self.lost.iter().map(|l| l.1.clone()));
+        all
+    }
+}
+
+/// Lấy dữ liệu từ đâu.
+pub enum Origin { Live(Home), /// Windows không chạy, và tên tài khoản chính sẽ được khôi phục vào Windows mới.
+    Old { windows: Box<old::Windows>, main: String } }
+
+impl Origin {
+    pub fn live() -> Self { Self::Live(Home::live()) }
+    fn home(&self) -> Step<&Home> { match self { Self::Live(h) => Ok(h), Self::Old { windows, main } => windows.account(main).map(|a| &a.home).ok_or(format!("Windows cũ không có tài khoản {main}")) } }
+    fn is_old(&self) -> bool { matches!(self, Self::Old { .. }) }
+    fn collect(&self, id: &str) -> Step<Found> {
+        if let Self::Old { windows, main } = self {
+            if let Some((_, a)) = windows.others(main).into_iter().find(|o| o.0 == id) { return Ok(a.home.everything()); }
+            if let Some(x) = windows.extras.iter().find(|x| x.id == id) {
+                let mut f = Found { raw: true, ..Found::default() };
+                for p in &x.paths {
+                    let name = PathBuf::from(p.file_name().unwrap_or_default());
+                    if p.is_file() { match fs::metadata(p) { Ok(m) => f.files.push(Entry { from: p.clone(), rel: name, bytes: m.len(), raw: false }), Err(e) => f.missed.push(format!("{}: {e}", p.display())) } }
+                    else { f.walk(p, if x.paths.len() == 1 && x.id != "o-Public" { Path::new("") } else { &name }, &|_| false); }
+                }
+                return Ok(f);
+            }
+        }
+        Ok(self.home()?.collect(id))
+    }
+    fn driver_sizes(&self) -> Step<Vec<(Class, u64)>> { match self { Self::Live(_) => drivers::sizes(), Self::Old { windows, .. } => drivers::packages(&windows.root.join("Windows")).map(|v| v.into_iter().map(|(_, c, n)| (c, n)).collect()) } }
+}
+
+/// Dữ liệu lấy được trên máy này: của người đang đăng nhập, hoặc trong WinPE là của Windows cũ.
+/// windows, user: chọn khi có nhiều. Trống thì lấy Windows đầu tiên, tài khoản dùng gần đây nhất.
+pub fn origin(windows: Option<&str>, user: Option<&str>) -> Step<Origin> {
+    if !machine::is_winpe() { return Ok(Origin::live()); }
+    let skip = std::env::var("SystemDrive").ok().and_then(|d| d.chars().next());
+    let w = old::find(skip).into_iter().find(|w| windows.is_none_or(|id| w.id == id)).ok_or("không thấy Windows cũ nào có tài khoản người dùng. Ổ đang khoá BitLocker thì phải mở khoá trước")?;
+    let main = match user { None => w.accounts[0].name.clone(), Some(u) => w.account(u).ok_or(format!("Windows cũ không có tài khoản {u}"))?.name.clone() };
+    Ok(Origin::Old { windows: Box::new(w), main })
+}
+
+/// Mọi thứ khác trong thư mục của tài khoản: OneDrive, Saved Games, thư mục tự tạo.
+const REST: &str = "t-khac";
 
 fn has_wifi() -> bool {
     let sub = |p: &Path| fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
     sub(&env("ProgramData").join("Microsoft\\Wlansvc\\Profiles\\Interfaces")).iter().any(|i| !sub(i).is_empty())
 }
 
-/// Những gì có trên máy này. target: ổ sẽ bị xoá, chỉ dữ liệu nằm trên đó mới được chọn sẵn.
-pub fn sources(target: char) -> Vec<Source> {
-    let mut out: Vec<_> = DRIVERS.iter().map(|d| Source { id: d.0, name: d.1, note: String::new(), group: Group::Driver, recommend: false }).collect();
-    if has_wifi() { out.push(Source { id: "wifi", name: "Mạng Wi-Fi đã lưu", note: "Kèm mật khẩu Wi-Fi dạng chữ thường".into(), group: Group::Driver, recommend: true }); }
+/// Những gì có trên máy. target: ổ sẽ bị xoá, chỉ dữ liệu nằm trên đó mới được chọn sẵn. Với Windows cũ thì là chính ổ chứa nó.
+pub fn sources(from: &Origin, target: char) -> Vec<Source> {
+    let one = |id: &str, name: &str, note: String, group, recommend| Source { id: id.into(), name: name.into(), note, group, recommend };
+    let mut out: Vec<_> = DRIVERS.iter().map(|d| one(d.0, d.1, String::new(), Group::Driver, false)).collect();
+    let Ok(home) = from.home() else { return Vec::new() };
+    if !from.is_old() && has_wifi() { out.push(one("wifi", "Mạng Wi-Fi đã lưu", "Kèm mật khẩu Wi-Fi dạng chữ thường".into(), Group::Driver, true)); }
     for (id, name, _) in FOLDERS {
-        let Some(dir) = folder(id).filter(|d| d.is_dir()) else { continue };
-        let inside = crate::prepare::on_drive(&dir, target);
-        out.push(Source { id, name, note: if inside { String::new() } else { format!("Nằm ở {}, không bị xoá", dir.display()) }, group: Group::Folder, recommend: inside });
+        let Some(dir) = home.folder(id).filter(|d| home.raw || d.is_dir()) else { continue };
+        let inside = match from { Origin::Live(_) => crate::prepare::on_drive(dir, target), Origin::Old { windows, .. } => dir.starts_with(&windows.root) };
+        let note = if inside { String::new() } else if home.raw { format!("Nằm ở {}, ngoài ổ Windows cũ", dir.display()) } else { format!("Nằm ở {}, không bị xoá", dir.display()) };
+        out.push(one(id, name, note, Group::Folder, inside));
     }
-    if zalo_dir().is_dir() { out.push(Source { id: "zalo", name: "Zalo PC", note: "Tin nhắn, ảnh, file đã nhận. Cài xong phải đăng nhập lại đúng tài khoản cũ".into(), group: Group::App, recommend: true }); }
-    if !chrome_profiles().is_empty() { out.push(Source { id: "chrome", name: "Google Chrome", note: format!("Dấu trang, lịch sử của {} hồ sơ. Mật khẩu không mang theo được, hãy bật đồng bộ Google", chrome_profiles().len()), group: Group::App, recommend: true }); }
+    if home.raw { out.push(one(REST, "Thư mục khác của tài khoản", "OneDrive, Saved Games, thư mục tự tạo. Cài xong tự chép lại bằng tay".into(), Group::Folder, true)); }
+    if home.zalo().is_dir() { out.push(one("zalo", "Zalo PC", "Tin nhắn, ảnh, file đã nhận. Cài xong phải đăng nhập lại đúng tài khoản cũ".into(), Group::App, true)); }
+    if !home.profiles().is_empty() { out.push(one("chrome", "Google Chrome", format!("Dấu trang, lịch sử của {} hồ sơ. Mật khẩu không mang theo được, hãy bật đồng bộ Google", home.profiles().len()), Group::App, true)); }
+    if let Origin::Old { windows, main } = from {
+        out.extend(windows.others(main).into_iter().map(|(id, a)| Source { id, name: format!("Tài khoản {}", a.name), note: "Mọi thư mục, Zalo, Chrome của người này".into(), group: Group::Extra, recommend: false }));
+        out.extend(windows.extras.iter().map(|x| one(&x.id, &x.name, String::new(), Group::Extra, false)));
+    }
     out
 }
 
-struct Entry { from: PathBuf, rel: PathBuf, bytes: u64 }
-#[derive(Default)] struct Found { files: Vec<Entry>, missed: Vec<String>, cloud: u64 }
+/// raw: file OneDrive của Windows không chạy.
+struct Entry { from: PathBuf, rel: PathBuf, bytes: u64, raw: bool }
+#[derive(Default)] struct Found { files: Vec<Entry>, missed: Vec<String>, cloud: u64, raw: bool }
+
+fn is_noise(name: &str) -> bool { name.eq_ignore_ascii_case("desktop.ini") || name.eq_ignore_ascii_case("thumbs.db") }
+/// FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | OFFLINE: file OneDrive chưa tải về máy.
+const NOT_HERE: u32 = 0x0040_1000;
 
 impl Found {
     /// Không đi theo liên kết (My Music, My Pictures cũ... trỏ vòng lại chính nó).
-    fn walk(&mut self, dir: &Path, rel: &Path, skip: &dyn Fn(&str) -> bool) {
+    fn walk(&mut self, dir: &Path, rel: &Path, skip: &dyn Fn(&Path) -> bool) {
+        if self.raw { return self.walk_raw(dir, rel, skip); }
         let entries = match fs::read_dir(dir) { Ok(e) => e, Err(e) => { self.missed.push(format!("{}: {e}", dir.display())); return; } };
         for e in entries {
             let Ok(e) = e else { continue };
             let name = e.file_name();
-            let text = name.to_string_lossy();
-            if skip(&text) || text.eq_ignore_ascii_case("desktop.ini") || text.eq_ignore_ascii_case("thumbs.db") { continue; }
+            if is_noise(&name.to_string_lossy()) || skip(&e.path()) { continue; }
             let (Ok(kind), Ok(meta)) = (e.file_type(), e.metadata()) else { self.missed.push(e.path().display().to_string()); continue };
             if kind.is_symlink() { continue; }
             if kind.is_dir() { self.walk(&e.path(), &rel.join(&name), skip); continue; }
-            // FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | OFFLINE: file OneDrive chưa tải về máy.
-            if meta.file_attributes() & 0x0040_1000 != 0 { self.cloud += 1; continue; }
-            self.files.push(Entry { from: e.path(), rel: rel.join(&name), bytes: meta.len() });
+            if meta.file_attributes() & NOT_HERE != 0 { self.cloud += 1; continue; }
+            self.files.push(Entry { from: e.path(), rel: rel.join(&name), bytes: meta.len(), raw: false });
+        }
+    }
+    fn walk_raw(&mut self, dir: &Path, rel: &Path, skip: &dyn Fn(&Path) -> bool) {
+        let entries = match file::list(dir) { Ok(e) => e, Err(e) => { self.missed.push(format!("{}: {e}", dir.display())); return; } };
+        for c in entries {
+            let path = dir.join(&c.name);
+            if c.is_link() || is_noise(&c.name) || skip(&path) { continue; }
+            if c.is_dir() { self.walk_raw(&path, &rel.join(&c.name), skip); continue; }
+            if c.attributes & NOT_HERE != 0 { self.cloud += 1; continue; }
+            // Không có bộ lọc đám mây thì file chưa tải về đọc ra toàn số 0 mà không báo lỗi.
+            if c.is_cloud() { match file::is_whole(&path, c.bytes) { Ok(true) => {} Ok(false) => { self.cloud += 1; continue; } Err(e) => { self.missed.push(format!("{}: {e}", path.display())); continue; } } }
+            self.files.push(Entry { rel: rel.join(&c.name), bytes: c.bytes, raw: c.is_cloud(), from: path });
         }
     }
     fn bytes(&self) -> u64 { self.files.iter().map(|f| f.bytes).sum() }
 }
 
-fn collect(id: &str) -> Found {
-    let mut f = Found::default();
-    match id {
-        "zalo" => for e in fs::read_dir(zalo_dir()).into_iter().flatten().flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if ZALO_SKIP.iter().any(|s| s.eq_ignore_ascii_case(&name)) { continue; }
-            if e.path().is_dir() { f.walk(&e.path(), Path::new(&name), &|_| false); } else if let Ok(m) = e.metadata() { f.files.push(Entry { from: e.path(), rel: name.into(), bytes: m.len() }); }
-        },
-        "chrome" => for p in chrome_profiles() { for name in CHROME {
-            let from = chrome_dir().join(&p).join(name);
-            if let Ok(m) = fs::metadata(&from) { f.files.push(Entry { from, rel: Path::new(&p).join(name), bytes: m.len() }); }
-        } },
-        _ => if let Some(d) = folder(id) { f.walk(&d, Path::new(""), &|_| false); }
-    }
-    f
-}
-
 /// Dung lượng từng mục, theo mã.
-pub fn sizes(ids: &[&str]) -> HashMap<String, u64> {
-    let groups = drivers::sizes().unwrap_or_default();
+pub fn sizes(from: &Origin, ids: &[&str]) -> HashMap<String, u64> {
+    let groups = if ids.iter().any(|i| is_driver(i)) { from.driver_sizes().unwrap_or_default() } else { Vec::new() };
     ids.iter().map(|&id| {
-        let bytes = match DRIVERS.iter().find(|d| d.0 == id) { Some(d) => groups.iter().filter(|g| g.0 == d.2).map(|g| g.1).sum(), None if id == "wifi" => 0, None => collect(id).bytes() };
+        let bytes = match DRIVERS.iter().find(|d| d.0 == id) { Some(d) => groups.iter().filter(|g| g.0 == d.2).map(|g| g.1).sum(), None if id == "wifi" => 0, None => from.collect(id).map_or(0, |f| f.bytes()) };
         (id.to_owned(), bytes)
     }).collect()
 }
@@ -139,9 +234,9 @@ fn must_close(id: &str) -> Step {
 fn hex(h: Sha256) -> String { h.finalize().iter().map(|b| format!("{b:02x}")).collect() }
 
 /// Chép qua file tạm rồi mới đổi tên: mất điện không để lại file dở dang mang tên thật. Trả về SHA-256.
-fn copy_file(from: &Path, to: &Path, tick: &mut dyn FnMut(u64) -> bool) -> Step<String> {
+fn copy_file(from: &Path, raw: bool, to: &Path, tick: &mut dyn FnMut(u64) -> bool) -> Step<String> {
     let err = |e: std::io::Error| format!("{}: {e}", from.display());
-    let mut input = File::open(from).map_err(err)?;
+    let mut input = file::open(from, raw).map_err(err)?;
     let meta = input.metadata().map_err(err)?;
     fs::create_dir_all(to.parent().unwrap_or(to)).map_err(err)?;
     let mut temp = to.as_os_str().to_owned();
@@ -187,42 +282,57 @@ fn disk_hash(p: &Path, tick: &mut dyn FnMut(u64) -> bool) -> Step<String> {
 }
 
 /// dest: thư mục hoặc ổ do người dùng chọn. Trả về thư mục của bản sao lưu.
-pub fn backup(dest: &Path, ids: &[&str], report: Report) -> Step<(PathBuf, Manifest)> {
-    let all = sources('C');
-    let picked: Vec<_> = all.iter().filter(|s| ids.contains(&s.id)).collect();
+pub fn backup(from: &Origin, dest: &Path, ids: &[&str], report: Report) -> Step<(PathBuf, Manifest)> {
+    let home = from.home()?;
+    let all = sources(from, 'C');
+    let picked: Vec<_> = all.iter().filter(|s| ids.contains(&s.id.as_str())).collect();
     if let Some(id) = ids.iter().find(|id| !all.iter().any(|s| s.id == **id)) { return Err(format!("máy này không có mục \"{id}\"")); }
     if picked.is_empty() { return Err("chưa chọn gì để sao lưu".into()); }
     if !dest.is_dir() { return Err(format!("không thấy nơi lưu {}", dest.display())); }
     for s in &picked {
-        must_close(s.id)?;
-        if folder(s.id).is_some_and(|f| dest.starts_with(&f)) { return Err(format!("nơi lưu không được nằm trong thư mục {}", s.name)); }
+        if !from.is_old() { must_close(&s.id)?; }
+        if home.folder(&s.id).is_some_and(|f| dest.starts_with(f)) { return Err(format!("nơi lưu không được nằm trong thư mục {}", s.name)); }
     }
+    if let Origin::Old { windows, .. } = from { if dest.starts_with(&windows.root) { return Err("nơi lưu nằm ngay trên ổ chứa Windows cũ. Hãy chọn ổ khác hoặc USB".into()); } }
     if !report("Đang xem dung lượng", 0.0) { return Err(STOPPED.into()); }
-    let found: Vec<_> = picked.iter().filter(|s| s.group != Group::Driver).map(|s| (*s, collect(s.id))).collect();
+    let found: Vec<_> = picked.iter().filter(|s| s.group != Group::Driver).map(|s| from.collect(&s.id).map(|f| (*s, f))).collect::<Step<_>>()?;
     let classes: Vec<_> = DRIVERS.iter().filter(|d| ids.contains(&d.0)).collect();
-    let driver_bytes: u64 = if classes.is_empty() { 0 } else { drivers::sizes()?.iter().filter(|g| classes.iter().any(|c| c.2 == g.0)).map(|g| g.1).sum() };
+    let driver_bytes: u64 = if classes.is_empty() { 0 } else { from.driver_sizes()?.iter().filter(|g| classes.iter().any(|c| c.2 == g.0)).map(|g| g.1).sum() };
     let file_bytes: u64 = found.iter().map(|f| f.1.bytes()).sum();
     let need = (file_bytes + driver_bytes) / 100 * 102 + (64 << 20);
     let free = volume::free_bytes(&dest.to_string_lossy()).map_err(|e| format!("đọc {}: {e}", dest.display()))?;
     if free < need { return Err(format!("nơi lưu cần {} MB, chỉ trống {} MB", need >> 20, free >> 20)); }
 
-    let (pc, made) = (machine::computer_name(), machine::local_time());
+    // FAT32 không chứa được file từ 4 GB.
+    if volume::file_system(&root_of(dest)).is_ok_and(|f| f.0 == "FAT32") { if let Some(e) = found.iter().flat_map(|f| &f.1.files).find(|e| e.bytes >= u64::from(u32::MAX)) { return Err(format!("nơi lưu là ổ FAT32, không chứa được file lớn hơn 4 GB như {}. Hãy dùng ổ NTFS hoặc exFAT", e.from.display())); } }
+
+    let pc = match from { Origin::Live(_) => machine::computer_name(), Origin::Old { windows, .. } => windows.pc.clone() };
+    let user = match from { Origin::Live(_) => std::env::var("USERNAME").unwrap_or_default(), Origin::Old { main, .. } => main.clone() };
+    let made = machine::local_time();
     let dir = dest.join(ROOT).join(format!("{pc}_{made}"));
     if dir.exists() { return Err(format!("{} đã có, hãy thử lại", dir.display())); }
     fs::create_dir_all(&dir).map_err(|e| format!("tạo {}: {e}", dir.display()))?;
     let work = || -> Step<Manifest> {
-        let mut m = Manifest { version: VERSION, id: format!("{pc}-{made}-{}", std::process::id()), pc: pc.clone(), user: std::env::var("USERNAME").unwrap_or_default(), made: made.clone(), items: vec![], missed: vec![], cloud: 0 };
+        let mut m = Manifest { version: VERSION, id: format!("{pc}-{made}-{}", std::process::id()), pc: pc.clone(), user: user.clone(), made: made.clone(), items: vec![], missed: home.lost.iter().filter(|l| ids.contains(&l.0) || home.folder(l.0).is_none()).map(|l| l.1.clone()).collect(), cloud: 0 };
         let mut list: Vec<(String, u64, PathBuf)> = Vec::new();
-        let name_of = |id: &str| all.iter().find(|s| s.id == id).map_or("", |s| s.name).to_owned();
+        let name_of = |id: &str| all.iter().find(|s| s.id == id).map_or("", |s| &s.name).to_owned();
         if !classes.is_empty() {
             if !report("Đang sao lưu driver", 0.0) { return Err(STOPPED.into()); }
-            let tmp = dir.join("driver-tam");
-            for (package, class) in drivers::export(&tmp)? {
-                let Some(c) = classes.iter().find(|c| c.2 == class) else { continue };
-                let to = dir.join(c.0).join(package.file_name().unwrap_or_default());
-                fs::create_dir_all(dir.join(c.0)).and_then(|_| fs::rename(&package, &to)).map_err(|e| format!("chép driver: {e}"))?;
+            if let Origin::Old { windows, .. } = from {
+                for (package, class, _) in drivers::packages(&windows.root.join("Windows"))? {
+                    let Some(c) = classes.iter().find(|c| c.2 == class) else { continue };
+                    if !report("Đang sao lưu driver", 0.0) { return Err(STOPPED.into()); }
+                    drivers::copy_extra(&package, &dir.join(c.0).join(package.file_name().unwrap_or_default()))?;
+                }
+            } else {
+                let tmp = dir.join("driver-tam");
+                for (package, class) in drivers::export(&tmp)? {
+                    let Some(c) = classes.iter().find(|c| c.2 == class) else { continue };
+                    let to = dir.join(c.0).join(package.file_name().unwrap_or_default());
+                    fs::create_dir_all(dir.join(c.0)).and_then(|_| fs::rename(&package, &to)).map_err(|e| format!("chép driver: {e}"))?;
+                }
+                drivers::clean(&tmp)?;
             }
-            drivers::clean(&tmp)?;
         }
         if ids.contains(&"wifi") {
             let to = dir.join("wifi");
@@ -235,18 +345,18 @@ pub fn backup(dest: &Path, ids: &[&str], report: Report) -> Step<(PathBuf, Manif
             let files = if base.is_dir() { drivers::files(&base)? } else { vec![] };
             let mut bytes = 0;
             for f in &files { let n = fs::metadata(f).map_or(0, |x| x.len()); bytes += n; list.push((disk_hash(f, &mut |_| report("Đang sao lưu driver", 0.0))?, n, f.strip_prefix(&dir).map_err(|e| e.to_string())?.to_owned())); }
-            m.items.push(Saved { id: id.into(), name: name_of(id), files: files.len() as u64, bytes });
+            m.items.push(Saved { id: id.into(), name: name_of(id), files: files.len() as u64, bytes, by_hand: false });
         }
         let checked = list.len();
         let mut done = 0u64;
         for (s, f) in &found {
             let label = format!("Đang chép {}", s.name);
-            let mut saved = Saved { id: s.id.into(), name: s.name.into(), files: 0, bytes: 0 };
+            let mut saved = Saved { id: s.id.clone(), name: s.name.clone(), files: 0, bytes: 0, by_hand: s.group == Group::Extra || s.id == REST };
             m.cloud += f.cloud;
             m.missed.extend(f.missed.iter().cloned());
             for e in &f.files {
-                let rel = Path::new(s.id).join(&e.rel);
-                match copy_file(&e.from, &dir.join(&rel), &mut |n| { done += n; report(&label, done as f32 / file_bytes.max(1) as f32) }) {
+                let rel = Path::new(&s.id).join(&e.rel);
+                match copy_file(&e.from, e.raw, &dir.join(&rel), &mut |n| { done += n; report(&label, done as f32 / file_bytes.max(1) as f32) }) {
                     Ok(h) => { let n = fs::metadata(dir.join(&rel)).map_or(e.bytes, |x| x.len()); saved.files += 1; saved.bytes += n; list.push((h, n, rel)); }
                     Err(e) if e == STOPPED => return Err(e),
                     // Hết chỗ hoặc rút USB: mọi file sau cũng hỏng, dừng luôn.
@@ -254,7 +364,7 @@ pub fn backup(dest: &Path, ids: &[&str], report: Report) -> Step<(PathBuf, Manif
                     Err(e) => m.missed.push(e),
                 }
             }
-            if s.id == "chrome" { fs::write(dir.join("chrome-ho-so.json"), profile_names().to_string()).map_err(|e| e.to_string())?; }
+            if s.id == "chrome" { fs::write(dir.join("chrome-ho-so.json"), profile_names(home).to_string()).map_err(|e| e.to_string())?; }
             m.items.push(saved);
         }
         done = 0;
@@ -274,12 +384,18 @@ pub fn backup(dest: &Path, ids: &[&str], report: Report) -> Step<(PathBuf, Manif
     }
 }
 
+/// Gốc ổ chứa đường dẫn này, dạng `E:\`.
+fn root_of(p: &Path) -> String { let t = p.to_string_lossy(); let t = t.trim_start_matches(r"\\?\"); t.get(..3).unwrap_or(t).to_owned() }
+
+/// Lỗi của chính ổ cứng cũ (sector hỏng, mất kết nối), không phải do file đang mở hay phân quyền.
+pub fn disk_failing(m: &Manifest) -> bool { m.missed.iter().any(|e| [23, 27, 483, 1117, 1392, 1393].iter().any(|n| e.ends_with(&format!("(os error {n})")))) }
+
 fn sync(p: &Path, data: &[u8]) -> Step { File::create(p).and_then(|mut f| { f.write_all(data)?; f.sync_all() }).map_err(|e| format!("ghi {}: {e}", p.display())) }
 
 /// Tên hiển thị của từng hồ sơ Chrome. Không lấy email hay phiên đăng nhập.
-fn profile_names() -> serde_json::Value {
-    let state: serde_json::Value = fs::read(chrome_dir().join("Local State")).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
-    let names = chrome_profiles().into_iter().map(|p| { let n = state["profile"]["info_cache"][&p]["name"].as_str().unwrap_or(&p).to_owned(); (p, serde_json::json!({ "name": n })) }).collect::<serde_json::Map<_, _>>();
+fn profile_names(home: &Home) -> serde_json::Value {
+    let state: serde_json::Value = fs::read(home.chrome().join("Local State")).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
+    let names = home.profiles().into_iter().map(|p| { let n = state["profile"]["info_cache"][&p]["name"].as_str().unwrap_or(&p).to_owned(); (p, serde_json::json!({ "name": n })) }).collect::<serde_json::Map<_, _>>();
     serde_json::json!({ "profile": { "info_cache": names } })
 }
 
@@ -297,12 +413,12 @@ pub fn reference(dir: &Path, drivers: bool) -> Step<Restore> {
     let text = dir.to_string_lossy();
     let path = text.trim_start_matches(r"\\?\");
     let rel = path.split_once(":\\").map(|p| p.1.to_owned()).ok_or("bản sao lưu phải nằm trên một ổ có ký tự")?;
-    Ok(Restore { path: rel, id: m.id, items: m.items.into_iter().filter(|i| i.files > 0 && (drivers || !is_driver(&i.id))).map(|i| RestoreItem { id: i.id, name: i.name }).collect() })
+    Ok(Restore { path: rel, id: m.id, items: m.items.into_iter().filter(|i| i.files > 0 && !i.by_hand && (drivers || !is_driver(&i.id))).map(|i| RestoreItem { id: i.id, name: i.name }).collect() })
 }
 
-/// Ký tự ổ có thể đã đổi: tìm theo mã. USB nhận chậm nên chờ tới 60 giây.
+/// Ký tự ổ có thể đã đổi: tìm theo mã. USB nhận chậm, hoặc vừa phải rút ra để máy không vào lại WinPE, nên chờ tới 3 phút.
 pub fn locate(r: &Restore) -> Step<PathBuf> {
-    for _ in 0..30 {
+    for _ in 0..90 {
         for v in volume::all() {
             let Some(l) = volume::letter(&v) else { continue };
             let dir = PathBuf::from(l).join(&r.path);
@@ -318,6 +434,7 @@ pub fn restore(dir: &Path, id: &str, report: Report) -> Step<String> {
     let m = open(dir)?;
     let item = m.items.iter().find(|i| i.id == id).ok_or(format!("bản sao lưu không có mục {id}"))?;
     let from = dir.join(id);
+    if item.by_hand { return Err(format!("mục này không tự khôi phục. Hãy tự chép từ {}", from.display())); }
     let label = format!("Đang khôi phục {}", item.name);
     if is_driver(id) {
         report(&label, 0.0);
@@ -334,7 +451,8 @@ pub fn restore(dir: &Path, id: &str, report: Report) -> Step<String> {
         return if bad == 0 { Ok(String::new()) } else { Err(format!("{bad} mạng Wi-Fi không nạp được. Máy cần có card Wi-Fi và driver")) };
     }
     must_close(id)?;
-    let to = match id { "zalo" => zalo_dir(), "chrome" => chrome_dir(), _ => folder(id).ok_or("không biết thư mục đích")? };
+    let home = Home::live();
+    let to = match id { "zalo" => home.zalo(), "chrome" => home.chrome(), _ => home.folder(id).ok_or("không biết thư mục đích")?.clone() };
     // Trộn hai cơ sở dữ liệu với nhau sẽ hỏng cả hai. Lần trước bị ngắt giữa chừng thì được làm tiếp.
     let mark = to.join("caiwin-dang-khoi-phuc.txt");
     if matches!(id, "zalo" | "chrome") {
@@ -355,7 +473,7 @@ pub fn restore(dir: &Path, id: &str, report: Report) -> Step<String> {
             dest = beside(&dest);
             kept += 1;
         }
-        match copy_file(&source, &dest, &mut |n| { done += n; report(&label, done as f32 / item.bytes.max(1) as f32) }) {
+        match copy_file(&source, false, &dest, &mut |n| { done += n; report(&label, done as f32 / item.bytes.max(1) as f32) }) {
             Ok(h) if h == want => {}
             Ok(_) => { let _ = fs::remove_file(&dest); bad.push(rel.display().to_string()); }
             Err(e) if e == STOPPED => return Err(e),
@@ -383,10 +501,10 @@ mod tests {
         let d = temp("chep");
         for size in [0usize, 1, 4096, (4 << 20) + 5, 4 << 20] {
             fs::write(d.join("a"), vec![7u8; size]).unwrap();
-            let h = copy_file(&d.join("a"), &d.join("con\\b"), &mut |_| true).unwrap();
+            let h = copy_file(&d.join("a"), false, &d.join("con\\b"), &mut |_| true).unwrap();
             assert_eq!(disk_hash(&d.join("con\\b"), &mut |_| true).unwrap(), h, "{size}");
         }
-        assert!(copy_file(&d.join("a"), &d.join("c"), &mut |_| false).is_err() && !d.join("c").exists() && !d.join("c.caiwin-tam").exists());
+        assert!(copy_file(&d.join("a"), false, &d.join("c"), &mut |_| false).is_err() && !d.join("c").exists() && !d.join("c.caiwin-tam").exists());
         fs::remove_dir_all(d).unwrap();
     }
     #[test] fn ten_trung_khong_ghi_de() {

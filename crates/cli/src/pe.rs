@@ -131,6 +131,36 @@ pub fn retire(stages: &[PathBuf], bcd: Option<&str>) -> Step {
     Ok(())
 }
 
+/// Phân vùng đang khoá BitLocker.
+pub struct Locked { pub letter: char, pub size: u64, /// Mã nhận dạng để tìm đúng mã khôi phục. Rỗng: không đọc được.
+    pub key_id: String }
+
+fn manage_bde(args: &[&str]) -> Option<std::process::Output> { crate::hidden("manage-bde.exe").args(args).output().ok() }
+fn open_now(p: &Partition) -> bool { volume::find(p).is_some_and(|v| volume::free_bytes(&v).is_ok()) }
+
+pub fn locked() -> Vec<Locked> {
+    disk::partitions().iter().filter(|p| disk::is_bitlocker(p).unwrap_or(false) && !open_now(p)).filter_map(|p| {
+        let letter = volume::ensure_letter(&volume::find(p)?).ok()?.chars().next()?;
+        let out = manage_bde(&["-protectors", "-get", &format!("{letter}:"), "-Type", "RecoveryPassword"]).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        let key_id = out.split('{').nth(1).and_then(|t| t.split_once('}')).map(|t| t.0.to_owned()).unwrap_or_default();
+        Some(Locked { letter, size: p.reference.size, key_id })
+    }).collect()
+}
+
+/// Mở khoá bằng mã khôi phục 48 số. Chỉ có tác dụng tới khi khởi động lại.
+pub fn unlock(letter: char, key: &str) -> Step {
+    let key = crate::bitlocker::tidy(key)?;
+    let out = manage_bde(&["-unlock", &format!("{letter}:"), "-RecoveryPassword", &key]).ok_or("bộ WinPE này không có công cụ mở khoá BitLocker. Hãy dùng bộ WinPE khác")?;
+    if out.status.success() { Ok(()) } else { Err(format!("không mở được ổ {letter}:. Mã này không phải của ổ này, hãy so lại mã nhận dạng")) }
+}
+
+/// Ổ BitLocker đang mở khoá mà format thì vẫn còn mã hoá, Windows mới sẽ đòi mã khi khởi động. Phải khoá lại trước.
+pub fn lock_again(p: &Partition, letter: char) -> Step {
+    if !disk::is_bitlocker(p).unwrap_or(false) || !open_now(p) { return Ok(()); }
+    let done = manage_bde(&["-lock", &format!("{letter}:"), "-ForceDismount"]).is_some_and(|o| o.status.success());
+    if done { Ok(()) } else { Err(format!("ổ {letter}: đang mở khoá BitLocker và không khoá lại được. Hãy khởi động lại vào WinPE rồi cài khi ổ còn khoá, hoặc chọn \"Cài lên cả ổ\"")) }
+}
+
 /// WinPE rút gọn có thể thiếu chương trình: phải biết trước khi xoá.
 pub fn check_tools() -> Step {
     let system = PathBuf::from(std::env::var_os("SystemRoot").ok_or("thiếu SystemRoot")?).join("System32");

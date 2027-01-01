@@ -3,6 +3,7 @@ pub mod after;
 pub mod backup;
 pub mod bitlocker;
 pub mod drivers;
+pub mod old;
 pub mod other;
 pub mod pe;
 pub mod prepare;

@@ -1,5 +1,6 @@
 //! Lớp mỏng bọc Windows API: đĩa, volume, trạng thái máy.
 pub mod disk;
+pub mod file;
 pub mod machine;
 pub mod volume;
 
