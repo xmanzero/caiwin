@@ -119,7 +119,7 @@ Các bản đã phát hành và thay đổi: [CHANGELOG.md](CHANGELOG.md). Cách
 
 - **Máy thật:** một máy Intel Gen 12, UEFI, Secure Boot, cài từ Windows 10 lên 11 và cài lại Windows 11.
 - **Cài lên ổ khác:** trên máy ảo, Windows 11 cho máy UEFI và Windows 10 cho máy BIOS đời cũ. Trên máy thật đã cài một lần lên ổ SSD thứ hai rồi mang sang máy khác, Windows chạy bình thường. Chưa thử ổ cắm qua hộp USB.
-- **Cài trong WinPE:** mới thử trên máy ảo, bằng Hiren's BootCD PE và WinPE gốc của Microsoft, máy UEFI và BIOS đời cũ, cả khi ổ C: cũ đang khoá BitLocker. Bản 0.3.0 đã được chạy thử trên máy thật và không gặp lỗi, nhưng chưa ghi lại đã thử kiểu cài nào và bộ WinPE nào.
+- **Cài trong WinPE:** thử trên máy ảo bằng Hiren's BootCD PE, Anhdv Boot 23.4 và WinPE gốc của Microsoft, máy UEFI và BIOS đời cũ, cả khi ổ C: cũ đang khoá BitLocker. Bản 0.3.0 và 0.4.0 đã được chạy thử trên máy thật Intel Gen 12 và không gặp lỗi, bản 0.4.0 chạy bằng Anhdv Boot.
 - **Sao lưu trong WinPE:** mới thử trên máy ảo, so từng file với bản gốc: có OneDrive, Documents nằm ở ổ khác, hai tài khoản, ổ khoá BitLocker, Windows cũ không khởi động được, registry hỏng, ổ lưu bị rút giữa chừng. Chưa thử với ổ cứng thật đang hỏng.
 - **Máy ảo:** UEFI và BIOS cũ, cả năm bộ cài ở trên, BitLocker với TPM ảo, rút điện ở nhiều bước.
 - **Chưa thử:** máy BIOS thật, laptop bật VMD, Windows Home tự mã hoá, chạy và sao lưu qua USB, khôi phục driver và Wi-Fi từ bản sao lưu.

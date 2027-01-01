@@ -430,7 +430,9 @@ Trước bản 0.3.0, mở caiwin trong WinPE vẫn đòi vùng tạm trên ổ 
 - Dùng `bcdboot.exe` của chính Windows vừa cài, hỏng mới dùng bản của WinPE. Bản trong Hiren's 2.0.3, khi Secure Boot bật và có chứng chỉ 2023, đòi file `EFI_EX` mà bộ cài Windows 10 19041 không có, nên dừng ở bước cuối sau khi đã xoá ổ. `pe-agent` cũng làm như vậy.
 - Mất điện sau khi xoá: Windows cũ đã mất, vào lại WinPE và cài lại. Chấp nhận, vì người dùng đang có sẵn WinPE và bộ cài.
 
-Kiểm tra: `test-winpe.py part|part-hen|part-bl|disk|trang` (WinPE gốc, `DIA=|-mbr|-mbr1`, `BO=w10.esd|w11.esd|iso`), và bấm tay giao diện trong Hiren's BootCD PE 2.0.3. Ổ C: cũ đang khoá BitLocker: cài được (máy ảo). Chưa thử: máy thật, VMD.
+Kiểm tra: `test-winpe.py part|part-hen|part-bl|disk|trang` (WinPE gốc, `DIA=|-mbr|-mbr1`, `BO=w10.esd|w11.esd|iso`), và bấm tay giao diện trong Hiren's BootCD PE 2.0.3, Anhdv Boot 23.4 (11PEx64, cài Windows 10 vào ổ trắng). Ổ C: cũ đang khoá BitLocker: cài được (máy ảo). Máy thật Gen 12 với Anhdv Boot: chủ dự án chạy thử ngày 01/01/2027, báo ổn. Chưa thử: VMD.
+
+Khi bấm tay bằng đĩa CD ảo có `bootindex`: OVMF xoá các mục khởi động khác ở lần bật kế tiếp, nên phải bảo QEMU tắt thay vì khởi động lại (`set-action reboot=shutdown`) rồi bật lại không có CD, không thì tưởng caiwin đặt sai thứ tự.
 
 ## 25. Sao lưu từ Windows cũ trong WinPE (01/01/2027)
 
