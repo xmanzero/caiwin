@@ -123,7 +123,7 @@ impl Origin {
                 let mut f = Found { raw: true, ..Found::default() };
                 for p in &x.paths {
                     let name = PathBuf::from(p.file_name().unwrap_or_default());
-                    if p.is_file() { match fs::metadata(p) { Ok(m) => f.files.push(Entry { from: p.clone(), rel: name, bytes: m.len(), raw: false }), Err(e) => f.missed.push(format!("{}: {e}", p.display())) } }
+                    if p.is_file() { match fs::metadata(file::exact(p)) { Ok(m) => f.files.push(Entry { from: p.clone(), rel: name, bytes: m.len(), raw: false }), Err(e) => f.missed.push(format!("{}: {e}", p.display())) } }
                     else { f.walk(p, if x.paths.len() == 1 && x.id != "o-Public" { Path::new("") } else { &name }, &|_| false); }
                 }
                 return Ok(f);
@@ -236,6 +236,7 @@ fn hex(h: Sha256) -> String { h.finalize().iter().map(|b| format!("{b:02x}")).co
 /// Chép qua file tạm rồi mới đổi tên: mất điện không để lại file dở dang mang tên thật. Trả về SHA-256.
 fn copy_file(from: &Path, raw: bool, to: &Path, tick: &mut dyn FnMut(u64) -> bool) -> Step<String> {
     let err = |e: std::io::Error| format!("{}: {e}", from.display());
+    let to = &file::exact(to);
     let mut input = file::open(from, raw).map_err(err)?;
     let meta = input.metadata().map_err(err)?;
     fs::create_dir_all(to.parent().unwrap_or(to)).map_err(err)?;
@@ -267,7 +268,7 @@ fn disk_hash(p: &Path, tick: &mut dyn FnMut(u64) -> bool) -> Step<String> {
     const NO_BUFFERING: u32 = 0x2000_0000;
     const SIZE: usize = 4 << 20;
     let err = |e: std::io::Error| format!("đọc lại {}: {e}", p.display());
-    let mut f = fs::OpenOptions::new().read(true).custom_flags(NO_BUFFERING).open(p).map_err(err)?;
+    let mut f = fs::OpenOptions::new().read(true).custom_flags(NO_BUFFERING).open(file::exact(p)).map_err(err)?;
     // Windows đòi vùng nhớ canh theo sector.
     let mut buf = vec![0u8; SIZE + 4096];
     let start = buf.as_ptr().align_offset(4096);
@@ -357,7 +358,7 @@ pub fn backup(from: &Origin, dest: &Path, ids: &[&str], report: Report) -> Step<
             for e in &f.files {
                 let rel = Path::new(&s.id).join(&e.rel);
                 match copy_file(&e.from, e.raw, &dir.join(&rel), &mut |n| { done += n; report(&label, done as f32 / file_bytes.max(1) as f32) }) {
-                    Ok(h) => { let n = fs::metadata(dir.join(&rel)).map_or(e.bytes, |x| x.len()); saved.files += 1; saved.bytes += n; list.push((h, n, rel)); }
+                    Ok(h) => { let n = fs::metadata(file::exact(&dir.join(&rel))).map_or(e.bytes, |x| x.len()); saved.files += 1; saved.bytes += n; list.push((h, n, rel)); }
                     Err(e) if e == STOPPED => return Err(e),
                     // Hết chỗ hoặc rút USB: mọi file sau cũng hỏng, dừng luôn.
                     Err(e) if e.starts_with("ghi ") => return Err(e),
@@ -467,7 +468,7 @@ pub fn restore(dir: &Path, id: &str, report: Report) -> Step<String> {
         let (Some(want), Some(size), Some(rel)) = (f.next(), f.next(), f.next()) else { continue };
         let Ok(rel) = Path::new(rel).strip_prefix(id) else { continue };
         if rel.components().any(|c| !matches!(c, std::path::Component::Normal(_))) { return Err(format!("{LIST} không hợp lệ")); }
-        let (source, mut dest) = (from.join(rel), to.join(rel));
+        let (source, mut dest) = (from.join(rel), file::exact(&to.join(rel)));
         if dest.exists() {
             if fs::metadata(&dest).is_ok_and(|m| m.len().to_string() == size) && crate::prepare::hash(&dest).is_ok_and(|h| h == want) { continue; }
             dest = beside(&dest);

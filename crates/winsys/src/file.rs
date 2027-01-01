@@ -1,5 +1,5 @@
 //! Đọc thư mục, file của một Windows không chạy: bỏ qua phân quyền, và mở được file OneDrive khi máy không có bộ lọc đám mây.
-use std::{fs::{File, OpenOptions}, io, os::windows::{fs::OpenOptionsExt, io::AsRawHandle}, path::Path, ptr::null_mut};
+use std::{fs::{File, OpenOptions}, io, os::windows::{fs::OpenOptionsExt, io::AsRawHandle}, path::{Path, PathBuf}, ptr::null_mut};
 use windows_sys::Win32::{Foundation::{CloseHandle, ERROR_MORE_DATA, ERROR_NO_MORE_FILES, ERROR_SUCCESS, GetLastError}, Security::*, Storage::FileSystem::*, System::{IO::DeviceIoControl, Threading::{GetCurrentProcess, OpenProcessToken}}};
 
 pub struct Child { pub name: String, pub attributes: u32, pub bytes: u64, /// 0: không phải reparse point.
@@ -26,9 +26,14 @@ pub fn allow_backup() -> bool {
     }
 }
 
+/// Dạng `\\?\C:\...`: không giới hạn độ dài, và cho phép tên mà Windows cấm như `con`, `aux`, tên kết thúc bằng dấu chấm.
+pub fn exact(path: &Path) -> PathBuf {
+    match path.to_str() { Some(t) if t.as_bytes().get(1..3) == Some(b":\\") && !t.contains('/') => PathBuf::from(format!(r"\\?\{t}")), _ => path.to_owned() }
+}
+
 /// raw: mở chính file mang nhãn đám mây, không nhờ bộ lọc của OneDrive (WinPE không có).
 pub fn open(path: &Path, raw: bool) -> io::Result<File> {
-    OpenOptions::new().read(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | if raw { FILE_FLAG_OPEN_REPARSE_POINT } else { 0 }).open(path)
+    OpenOptions::new().read(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | if raw { FILE_FLAG_OPEN_REPARSE_POINT } else { 0 }).open(exact(path))
 }
 
 /// Nội dung một thư mục. std::fs::read_dir không vào được thư mục OneDrive khi thiếu bộ lọc đám mây.
@@ -70,6 +75,14 @@ pub fn is_whole(path: &Path, bytes: u64) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn ten_bi_windows_cam_van_mo_duoc() {
+        assert_eq!(exact(Path::new(r"C:\a\con")), Path::new(r"\\?\C:\a\con"));
+        for p in [r"\\?\C:\a", r"\\may\chung", "a", "C:/a"] { assert_eq!(exact(Path::new(p)), Path::new(p)); }
+        let d = std::env::temp_dir().join(format!("caiwin-cam-{}", std::process::id()));
+        for name in ["con", "aux.txt", "cuối."] { let p = d.join(name); std::fs::create_dir_all(exact(&p)).unwrap(); std::fs::write(exact(&p.join("nul")), name).unwrap(); assert_eq!(list(&p).unwrap()[0].name, "nul"); }
+        assert_eq!(list(&d).unwrap().len(), 3);
+        std::fs::remove_dir_all(exact(&d)).unwrap();
+    }
     #[test] fn liet_ke_giong_read_dir_va_nhan_ra_cho_trong() {
         let d = std::env::temp_dir().join(format!("caiwin-file-{}", std::process::id()));
         std::fs::create_dir_all(d.join("Thư mục")).unwrap();
