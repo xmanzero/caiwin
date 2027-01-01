@@ -140,6 +140,17 @@ pub fn check_windows(file: &Path, report: Report) -> Step {
     }
 }
 
+/// Tải một file, báo tỉ lệ theo dung lượng đã biết. Nơi gọi phải tự kiểm file tải về.
+pub(crate) fn get(url: &str, to: &Path, size: u64, tick: &dyn Fn(f32) -> bool) -> Step {
+    let child = curl(&["--retry", "2", "-o", &to.to_string_lossy()], url).stdout(Stdio::null()).spawn().map_err(|e| format!("curl: {e}"))?;
+    match wait(child, &mut || tick((fs::metadata(to).map_or(0, |m| m.len()) as f32 / size.max(1) as f32).min(1.0)))? {
+        0 => Ok(()),
+        6 | 7 | 28 => Err("không có mạng hoặc máy chủ không trả lời".into()),
+        22 => Err("link tải không còn".into()),
+        c => Err(format!("curl lỗi {c}")),
+    }
+}
+
 /// Dung lượng file trên máy chủ.
 fn length(url: &str) -> Option<u64> {
     let head = curl(&["-I"], url).output().ok()?;
@@ -152,7 +163,7 @@ fn office_version(xml: &str) -> Option<&str> {
     (!v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.')).then_some(v)
 }
 
-fn curl(args: &[&str], url: &str) -> std::process::Command {
+pub(crate) fn curl(args: &[&str], url: &str) -> std::process::Command {
     let mut c = crate::hidden("curl.exe");
     // Chỉ bộ cài Windows được dùng http, vì luôn kiểm SHA-256.
     let proto = if url.starts_with("http://") { "=http,https" } else { "=https" };

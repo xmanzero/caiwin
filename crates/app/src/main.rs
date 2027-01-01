@@ -176,6 +176,8 @@ fn main() -> Result<(), slint::PlatformError> {
         stop.store(true, Ordering::Relaxed);
         if let Some(ui) = weak.upgrade() { let s = ui.global::<S>(); s.set_step(if s.get_other() || s.get_pe() { "Đang dừng" } else { "Đang dừng và trả lại như cũ" }.into()); }
     }});
+    s.on_update({ let begin = begin.clone(); move || begin("Đang cập nhật caiwin.net", &|_| Task::Update) });
+    s.on_skip_update({ let weak = ui.as_weak(); move || if let Some(ui) = weak.upgrade() { caiwin_setup::update::skip(&ui.global::<S>().get_update_version()); } });
     s.on_reboot({ let send = send.clone(); move || { let _ = send.send(Task::Reboot); } });
     s.on_power_off({ let send = send.clone(); move || { let _ = send.send(Task::PowerOff); } });
     s.on_cancel({ let send = send.clone(); move || { let _ = send.send(Task::Cancel); } });
@@ -190,6 +192,8 @@ fn main() -> Result<(), slint::PlatformError> {
     if caiwin_winsys::machine::is_winpe() { s.set_pe(true); s.set_bios(caiwin_winsys::machine::is_bios()); ui.window().set_maximized(true); } // màn hình WinPE thường nhỏ
     s.set_busy(true);
     let _ = send.send(Task::Machine(choice(&ui)));
+    if let Ok(from) = std::env::var("CAIWIN_TU_BAN") { s.set_title("Đã cập nhật".into()); s.set_message(format!("caiwin.net đã lên bản {} (trước là {from}).", env!("CARGO_PKG_VERSION")).into()); s.set_dialog("info".into()); }
+    work::look_for_update(ui.as_weak());
     if let Ok(dir) = std::env::var("CAIWIN_ANH") { capture(&ui, dir); }
     let result = ui.run();
     let _ = send.send(Task::Quit);

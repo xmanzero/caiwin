@@ -437,7 +437,10 @@ export global S {
     in-out property <string> summary;
     in-out property <string> warning;
     in-out property <bool> busy;
-    // "", confirm, run, ready, done, restart, missing, error, info
+    // Bản mới trên mạng; update-ok: thư mục chương trình ghi được nên tự thay được.
+    in-out property <string> update-version; in-out property <string> update-note; in-out property <bool> update-ok;
+    callback update(); callback skip-update();
+    // "", update, confirm, run, ready, done, restart, missing, error, info
     in-out property <string> dialog;
     in-out property <string> step; in-out property <float> ratio; in-out property <string> message; in-out property <string> title;
     callback pick-iso(); callback pick-drivers(); callback changed();
@@ -452,7 +455,7 @@ component Dialog inherits Rectangle {
         width: 560px; height: body.preferred-height; background: C.card; border-radius: 10px;
         body := VerticalLayout {
             padding: 24px; spacing: 14px;
-            Text { text: S.dialog == "confirm" ? (S.other ? "Xoá toàn bộ ổ " + S.disk-name + "?" : S.pe ? "Xoá " + S.place-name + " và cài Windows?" : "Xoá ổ " + S.target + ": và cài lại Windows?") : S.dialog == "run" ? S.run-title : S.dialog == "ready" ? "Đã sẵn sàng cài" : S.title; font-size: 20px; font-weight: 700; color: S.dialog == "confirm" || S.dialog == "error" || S.dialog == "missing" ? C.red : C.blue; wrap: word-wrap; }
+            Text { text: S.dialog == "confirm" ? (S.other ? "Xoá toàn bộ ổ " + S.disk-name + "?" : S.pe ? "Xoá " + S.place-name + " và cài Windows?" : "Xoá ổ " + S.target + ": và cài lại Windows?") : S.dialog == "run" ? S.run-title : S.dialog == "ready" ? "Đã sẵn sàng cài" : S.dialog == "update" ? "Có bản mới " + S.update-version : S.title; font-size: 20px; font-weight: 700; color: S.dialog == "confirm" || S.dialog == "error" || S.dialog == "missing" ? C.red : C.blue; wrap: word-wrap; }
             if S.dialog == "confirm": VerticalLayout {
                 spacing: 12px;
                 Text { text: S.summary; font-size: 14px; color: C.ink; wrap: word-wrap; }
@@ -467,8 +470,12 @@ component Dialog inherits Rectangle {
             }
             if S.dialog == "restart": Text { text: S.message + (S.wait > 0 ? "\n\nMáy tự khởi động lại sau " + S.wait + " giây." : ""); font-size: 14px; color: C.ink; wrap: word-wrap; }
             if S.dialog == "ready" || S.dialog == "done" || S.dialog == "error" || S.dialog == "info" || S.dialog == "missing": Text { text: S.message; font-size: 14px; color: C.ink; wrap: word-wrap; }
+            if S.dialog == "update": Text { text: S.update-note; font-size: 14px; color: C.ink; wrap: word-wrap; }
             HorizontalLayout {
                 spacing: 10px; alignment: end;
+                if S.dialog == "update" && S.update-ok: Btn { text: "Bỏ qua bản này"; clicked => { S.skip-update(); S.dialog = ""; } }
+                if S.dialog == "update": Btn { text: S.update-ok ? "Để sau" : "Đóng"; primary: !S.update-ok; clicked => { S.dialog = ""; } }
+                if S.dialog == "update" && S.update-ok: Btn { text: "Cập nhật"; primary: true; clicked => { S.update(); } }
                 if S.dialog == "confirm": Btn { text: "Quay lại"; clicked => { S.dialog = ""; } }
                 if S.dialog == "confirm": Btn { text: S.other || S.pe ? "Xoá ổ và cài" : "Cài Windows"; primary: true; enabled: root.agreed; clicked => { S.start(); } }
                 if S.dialog == "run": Btn { text: "Dừng"; clicked => { S.stop(); } }
@@ -504,6 +511,7 @@ export component MainWindow inherits Window {
                 Tab { text: S.pe ? "Sao lưu" : "Sao lưu, khôi phục"; on: root.tab == 1; clicked => { root.tab = 1; } }
                 Tab { text: "Sau khi cài"; on: root.tab == 2; clicked => { root.tab = 2; } }
                 Rectangle { horizontal-stretch: 1; }
+                if S.update-version != "": VerticalLayout { alignment: center; Btn { text: "Có bản mới " + S.update-version; clicked => { S.dialog = "update"; } } }
             }
         }
         Rectangle {

@@ -2,7 +2,9 @@
 """Phát hành một phiên bản lên GitHub.
 1. Sửa version trong Cargo.toml, thêm mục cùng số vào CHANGELOG.md, commit và push.
 2. python tools/release.py            kiểm tra, build sạch từ mã đã commit, đóng gói vào target/release-zip
-   python tools/release.py --publish  như trên, rồi gắn thẻ v<phiên bản> và đăng lên Releases"""
+   python tools/release.py --publish  như trên, rồi gắn thẻ v<phiên bản> và đăng lên Releases
+Tin cập nhật tự động (cap-nhat.json) ký bằng khoá ở ~/.caiwin/khoa-cap-nhat.pem. Khoá không được vào repo;
+mất khoá thì các máy đang dùng không tự cập nhật được nữa."""
 import glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 
@@ -17,6 +19,22 @@ def stop(why): sys.exit(f"DUNG: {why}")
 def notes(version):
     m = re.search(rf"^## {re.escape(version)}\s*\n(.*?)(?=^## |\Z)", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), re.S | re.M)
     return m.group(1).strip() if m and m.group(1).strip() else stop(f"CHANGELOG.md chưa có mục {version}")
+
+KEY = Path.home() / ".caiwin/khoa-cap-nhat.pem"
+
+def update_info(version, zipped, sha, body):
+    """Ghi cap-nhat.json cạnh file zip. crates/core/src/update.rs kiểm đúng cách ký này."""
+    from cryptography.hazmat.primitives import serialization as s
+    if not KEY.exists(): stop(f"không thấy khoá ký {KEY}")
+    key = s.load_pem_private_key(KEY.read_bytes(), None)
+    public = key.public_key().public_bytes(s.Encoding.Raw, s.PublicFormat.Raw).hex()
+    if f'const KEY: &str = "{public}"' not in (ROOT / "crates/cli/src/update.rs").read_text(encoding="utf-8"): stop("khoá ký không khớp khoá công khai trong update.rs")
+    lines = [re.sub(r"\*\*|`", "", l).replace("- ", "• ", 1) for l in body.splitlines() if l.startswith("- ")]
+    short = "\n".join(l if len(l) <= 160 else l[:157].rsplit(" ", 1)[0] + "…" for l in lines[:5])
+    data = json.dumps({"version": version, "zip": zipped.name, "sha256": sha, "bytes": zipped.stat().st_size, "notes": short}, ensure_ascii=False)
+    out = zipped.with_name("cap-nhat.json")
+    out.write_text(json.dumps({"data": data, "sig": key.sign(b"caiwin-update-v1\n" + data.encode()).hex()}), encoding="utf-8")
+    return out
 
 def licenses(src, to):
     used = {tuple(l.split()[:2]) for l in run("cargo", "tree", "-e", "normal", "--target", TARGET, "--prefix", "none", "--workspace", cwd=src).splitlines() if l.strip()}
@@ -75,8 +93,9 @@ Không kích hoạt hay bẻ khoá Windows, Office. Giấy phép: thư mục gia
     if r.returncode: stop("Windows Defender: " + r.stdout[-300:])
     zipped = out.with_name(f"caiwin-{tag}-x64.zip")
     with zipfile.ZipFile(zipped, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-        for f in sorted(out.rglob("*")): z.write(f, f.relative_to(out.parent))
+        for f in sorted(out.rglob("*")): z.write(f, Path("caiwin") / f.relative_to(out))  # tên chung: tự cập nhật xong thư mục vẫn đúng tên
     sha = hashlib.sha256(zipped.read_bytes()).hexdigest(); print(f"{zipped}  {zipped.stat().st_size >> 20} MB\nSHA-256 {sha}  {builds.pop().decode()}")
+    info = update_info(version, zipped, sha, body)
     if not publish: return print("Chua dang. Them --publish de dang len GitHub.")
 
     text = out.with_name("ghi-chu.md")
@@ -92,6 +111,6 @@ SHA-256: `{sha}`
 [Made with Slint](https://slint.dev)
 """, encoding="utf-8")
     run("git", "tag", "-a", tag, "-m", f"caiwin.net {version}", head); run("git", "push", "-q", "origin", tag)
-    print(run("gh", "release", "create", tag, str(zipped), "--repo", REPO, "--verify-tag", "--title", f"caiwin.net {version}", "--notes-file", str(text)).strip())
+    print(run("gh", "release", "create", tag, str(zipped), str(info), "--repo", REPO, "--verify-tag", "--title", f"caiwin.net {version}", "--notes-file", str(text)).strip())
 
 main()

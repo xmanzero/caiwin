@@ -12,3 +12,4 @@ pub mod hive;
 pub mod inf;
 pub mod job;
 pub mod unattend;
+pub mod update;

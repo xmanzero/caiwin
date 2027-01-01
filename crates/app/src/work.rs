@@ -4,6 +4,7 @@ use caiwin_core::catalog::OFFICE_DEFAULT;
 use caiwin_core::unattend::{AFTER, FINISH, Unattend, check_names};
 use caiwin_setup::{backup::{self, Group}, bitlocker, drivers::{self, Keep}, old, other, pe, prepare::{self, Opt, Plan}, store};
 use caiwin_winsys::{disk, machine, volume};
+use caiwin_setup::update;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use std::{path::PathBuf, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}, mpsc::Receiver}};
 
@@ -26,7 +27,7 @@ pub struct Choice {
     pub old: String, pub old_root: String, pub account: String, pub kept: String, pub left: Vec<String>,
 }
 
-pub enum Task { Machine(Choice), Open(Choice), Check(Choice), Prepare(Choice), Download(Choice), Windows(String, Choice), SaveKeys(PathBuf, Choice), Decrypt(char, Choice), Backup(Choice), Restore(PathBuf), Keep(PathBuf, Choice), Old(Choice), Unlock(char, String, Choice), Cancel, Reboot, PowerOff, Quit }
+pub enum Task { Machine(Choice), Open(Choice), Check(Choice), Prepare(Choice), Download(Choice), Windows(String, Choice), SaveKeys(PathBuf, Choice), Decrypt(char, Choice), Backup(Choice), Restore(PathBuf), Keep(PathBuf, Choice), Old(Choice), Unlock(char, String, Choice), Update, Cancel, Reboot, PowerOff, Quit }
 
 impl Choice {
     fn options(&self) -> Opt {
@@ -171,6 +172,13 @@ pub fn run(tasks: Receiver<Task>, ui: Weak<MainWindow>, stop: Arc<AtomicBool>) {
                 }
                 check(&ui, c);
             }
+            Task::Update => {
+                let found = FOUND.lock().ok().and_then(|f| f.clone());
+                match found.ok_or("không còn bản mới nào".to_string()).and_then(|r| update::apply(&r, &|step, ratio| progress(&ui, &stop, step, ratio))) {
+                    Ok(()) => match update::restart() { Ok(()) => { let _ = slint::quit_event_loop(); } Err(e) => fail_as(&ui, "Đã cập nhật", upper(e)) },
+                    Err(e) => fail_as(&ui, "Chưa cập nhật được", upper(e)),
+                }
+            }
             Task::PowerOff => if !caiwin_setup::hidden("shutdown.exe").args(["/s", "/t", "0"]).status().is_ok_and(|s| s.success()) { fail(&ui, "Không tắt máy được. Hãy tự tắt máy rồi tháo ổ.".into()); },
             Task::Cancel => match prepare::pending().ok_or("không còn lần cài nào đang chờ".to_string()).and_then(|l| prepare::cancel(&[("stage".to_owned(), l.to_string())].into())) {
                 Ok(m) => show(&ui, move |s| { s.set_title("Đã huỷ".into()); s.set_message(m.into()); s.set_dialog("info".into()); s.invoke_changed(); }),
@@ -180,6 +188,23 @@ pub fn run(tasks: Receiver<Task>, ui: Weak<MainWindow>, stop: Arc<AtomicBool>) {
             Task::Reboot => if !caiwin_setup::hidden("shutdown.exe").args(["/r", "/t", "0"]).status().is_ok_and(|s| s.success()) { fail(&ui, "Không khởi động lại được. Hãy tự khởi động lại máy, quá trình cài sẽ bắt đầu.".into()); },
         }
     }
+}
+
+/// Bản mới tìm thấy lúc mở chương trình.
+static FOUND: std::sync::Mutex<Option<update::Release>> = std::sync::Mutex::new(None);
+
+/// Hỏi bản mới ở luồng riêng. Không có mạng thì im lặng. Chỉ tự mở hộp hỏi khi người dùng chưa vào việc gì.
+pub fn look_for_update(ui: Weak<MainWindow>) {
+    std::thread::spawn(move || {
+        update::tidy();
+        if !machine::is_winpe() && prepare::pending().is_some() { return; }
+        let Some(r) = update::check() else { return };
+        let (ok, quiet, version) = (update::writable(), update::skipped(&r), r.version.clone());
+        let mut note = format!("Đang dùng bản {}. Tải khoảng {} MB, xong tự mở lại. Kho phần mềm được giữ nguyên.\n\n{}", env!("CARGO_PKG_VERSION"), r.bytes.div_ceil(1 << 20), r.notes);
+        if !ok { note += "\n\nThư mục chứa caiwin.net không ghi được nên không tự cập nhật. Hãy tải bản mới ở github.com/xmanzero/caiwin/releases"; }
+        if let Ok(mut f) = FOUND.lock() { *f = Some(r); }
+        show(&ui, move |s| { s.set_update_version(version.into()); s.set_update_note(note.into()); s.set_update_ok(ok); if !quiet && s.get_dialog().is_empty() { s.set_dialog("update".into()); } });
+    });
 }
 
 fn progress(ui: &Weak<MainWindow>, stop: &AtomicBool, step: &str, ratio: f32) -> bool {

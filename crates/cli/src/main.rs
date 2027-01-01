@@ -31,9 +31,10 @@
 //!       caiwin-cli restore --from THU-MUC-SAO-LUU [--pick MA,...]
 //!       (prepare --restore THU-MUC-SAO-LUU: tự khôi phục vào Windows mới)
 //!       caiwin-cli sau-cai   (chạy từ ProgramData\CaiWin, trong Windows mới)
+//!       caiwin-cli update [--check yes]
 //!       caiwin-cli version
 //!       caiwin-cli finish   (chạy từ ProgramData\CaiWin, trong Windows mới)
-use caiwin_setup::{after, backup, bitlocker, other, pe, prepare, store};
+use caiwin_setup::{after, backup, bitlocker, other, pe, prepare, store, update};
 use std::{cell::RefCell, collections::HashMap, process::ExitCode};
 
 fn run() -> Result<(), String> {
@@ -128,9 +129,14 @@ fn run() -> Result<(), String> {
         "sau-cai" => { let (_, c) = after::chosen()?; let rows = after::rows(&c);
             after::resume(&|i, s| println!("{}: {s:?}", rows[i].name)).map(|_| ()) }
         "version" => { println!("caiwin.net {} {}", env!("CARGO_PKG_VERSION"), caiwin_core::BUILD); Ok(()) }
+        "update" => { update::tidy();
+            let Some(r) = update::check() else { println!("không có bản mới hơn {}, hoặc không có mạng", env!("CARGO_PKG_VERSION")); return Ok(()) };
+            println!("có bản {} ({} MB)\n{}", r.version, r.bytes >> 20, r.notes);
+            if !opt.contains_key("check") { update::apply(&r, &|_, _| true)?; println!("DA CAP NHAT: {}", r.version); }
+            Ok(()) }
         "finish" => prepare::finish(),
         "cancel" => prepare::cancel(&opt).map(|m| println!("{m}")),
-        _ => Err("lệnh phải là info, drives, disks, parts, plan-disk, install-disk, list, plan, prepare, cancel, backup, restore, download, apply, sau-cai hoặc finish".into()),
+        _ => Err("lệnh phải là info, drives, disks, parts, plan-disk, install-disk, list, plan, prepare, cancel, backup, restore, download, apply, sau-cai, update hoặc finish".into()),
     }
 }
 
