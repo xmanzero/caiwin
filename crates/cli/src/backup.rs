@@ -69,7 +69,7 @@ impl Home {
         let dir = env("USERPROFILE");
         Self { folders: FOLDERS.iter().map(|f| (f.0, machine::user_folder(f.2).map_or_else(|| dir.join(f.1), PathBuf::from))).collect(), dir, roaming: env("APPDATA"), local: env("LOCALAPPDATA"), raw: false, lost: Vec::new() }
     }
-    fn folder(&self, id: &str) -> Option<&PathBuf> { self.folders.iter().find(|f| f.0 == id).map(|f| &f.1) }
+    pub fn folder(&self, id: &str) -> Option<&PathBuf> { self.folders.iter().find(|f| f.0 == id).map(|f| &f.1) }
     fn chrome(&self) -> PathBuf { self.local.join("Google\\Chrome\\User Data") }
     fn zalo(&self) -> PathBuf { self.roaming.join("ZaloData") }
     fn profiles(&self) -> Vec<String> {

@@ -75,6 +75,8 @@ fn home(dir: PathBuf, place: &dyn Fn(char) -> Option<PathBuf>) -> Home {
     let user = hive(&dir.join("NTUSER.DAT"));
     let key = user.as_ref().and_then(|h| h.open(r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"));
     let (mut folders, mut lost) = (Vec::new(), Vec::new());
+    // Mã rỗng: luôn tính là thiếu, dù chọn mục nào.
+    if key.is_none() { lost.push(("", format!("Registry của tài khoản ({}) bị hỏng. Thư mục đã chuyển sang ổ khác, nếu có, không được sao lưu", dir.join("NTUSER.DAT").display()))); }
     for (id, name, value) in FOLDERS {
         let usual = dir.join(name);
         let text = key.and_then(|k| k.text(value)).unwrap_or_default();
@@ -160,6 +162,14 @@ mod tests {
         let mbr = [7, 0, 0, 0, 0, 0, 16, 0, 0, 0, 0, 0];
         assert_eq!(Mount::parse(&mbr), Some(Mount::Mbr { signature: 7, offset: 1 << 20 }));
         assert_eq!(Mount::parse(b"_??_USBSTOR#CdRom"), None);
+    }
+    #[test] fn registry_tai_khoan_hong_thi_phai_bao_thieu() {
+        let dir = std::env::temp_dir().join(format!("caiwin-hong-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Documents")).unwrap();
+        std::fs::write(dir.join("NTUSER.DAT"), [0; 8192]).unwrap();
+        let h = home(dir.clone(), &|_| None);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((h.lost.len(), h.lost[0].0, h.folder("t-documents")), (1, "", Some(&dir.join("Documents"))));
     }
     #[test] fn thu_muc_he_thong_khong_bi_coi_la_du_lieu() {
         assert!(among(&KNOWN, "$Recycle.Bin") && among(&KNOWN, "WINDOWS") && !among(&KNOWN, "KeToan") && among(&KNOWN_FILES, "pagefile.sys"));

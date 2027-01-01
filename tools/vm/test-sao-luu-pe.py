@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Sao lưu từ Windows cũ ngay trong WinPE rồi so từng file. Dùng: test-sao-luu-pe.py chep|cai|cai-bl   KIT=thư mục chứa file chạy
+"""Sao lưu từ Windows cũ ngay trong WinPE rồi so từng file. Dùng: test-sao-luu-pe.py chep|cai|cai-bl|rut|hong|hong-reg   KIT=thư mục chứa file chạy
 Windows cũ có: OneDrive (file đã tải và chưa tải), Desktop nằm trong OneDrive, Documents chuyển sang ổ khác, hai tài khoản,
 thư mục lạ ở gốc ổ, file chỉ chủ của nó đọc được, đường dẫn dài. cai: cài luôn Windows mới rồi xem dữ liệu đã về đúng chỗ chưa.
-cai-bl: như cai, nhưng ổ C: cũ đang khoá BitLocker, phải mở bằng mã khôi phục."""
-import os, re, subprocess, sys, time
+cai-bl: như cai, nhưng ổ C: cũ đang khoá BitLocker, phải mở bằng mã khôi phục.
+rut: rút ổ lưu khi đang chép, cắm lại rồi thử cài với bản dở dang. hong: như cai, nhưng Windows cũ mất file khởi động.
+hong-reg: như chep, nhưng SYSTEM và NTUSER.DAT của Windows cũ hỏng, phải báo thiếu Documents ở ổ khác."""
+import json, os, re, socket, subprocess, sys, time
 from vmlib import BASE, DECOY_OFF, ROOT, STAGE_OFF, STAGE_SIZE, VM
 
 kind = sys.argv[1]; dist = os.environ.get("KIT", f"{ROOT}/dist"); checks = {}; G = 1 << 30
@@ -117,13 +119,39 @@ caiwin-cli.exe unlock --drive C --key 000011-000022-000033-000044-000055-000066-
 echo == mo-dung>> thu.txt
 caiwin-cli.exe unlock --drive C --key %MA% >> thu.txt 2>&1
 >> thu.txt echo ma=%errorlevel%"""
+RUT = r"""for %%d in (C D E F G H I J K L) do if exist %%d:\luu.txt set LUU=%%d:\
+call :go rut --to %LUU% --pick @PICK@
+ping -n 25 127.0.0.1 >nul
+set LUU=
+for %%d in (C D E F G H I J K L) do if exist %%d:\luu.txt set LUU=%%d:\
+echo cam-lai=%LUU%>> nhat-ky.txt
+dir /s /b %LUU%CaiWin-SaoLuu >> nhat-ky.txt 2>&1
+set BAN=%LUU%CaiWin-SaoLuu\khong-co
+for /d %%b in (%LUU%CaiWin-SaoLuu\*) do set BAN=%%b
+echo == cai>> thu.txt
+caiwin-cli.exe install-disk --part "0|107374182400|QEMU NVMe Ctrl|DISK _00000001.|@OFF@|@SIZE@" --drivers all --unattend unattend.xml --iso %NG% --index 9 --pick duoi-file --restore %BAN% >> thu.txt 2>&1
+>> thu.txt echo ma=%errorlevel%"""
 name = f"sao-luu-pe-{kind}"; kit = f"{ROOT}/vm/{name}-kit.qcow2"
 os.makedirs(f"{ROOT}/vm", exist_ok=True)
 if os.path.exists(kit): os.unlink(kit)
 subprocess.run(f"truncate -s 15G {kit}.raw && sgdisk -n 1:{KIT_OFF // 512}:{(KIT_OFF + KIT_SIZE) // 512 - 1} -t 1:0700 -n 2:{FAT_OFF // 512}:{(FAT_OFF + FAT_SIZE) // 512 - 1} -t 2:0700 {kit}.raw >/dev/null && qemu-img convert -O qcow2 {kit}.raw {kit} && rm {kit}.raw", shell=True, check=True)
-usb = lambda n, f, fmt, opt="": ["-drive", f"file={f},format={fmt},if=none,id={n}{opt}", "-device", f"usb-storage,drive={n},serial={n.upper()}"]
-vm = VM(name, base=BASE, extra=["-device", "qemu-xhci", *usb("kit", kit, "qcow2"), *usb("nguon", f"{ROOT}/tmpb/nguon.raw", "raw", ",snapshot=on")])
+usb = lambda n, f, fmt, opt="": ["-drive", f"file={f},format={fmt},if=none,id={n}{opt}", "-device", f"usb-storage,drive={n},id=ud{n},serial={n.upper()}"]
+vm = VM(name, base=BASE, extra=["-device", "qemu-xhci", *usb("kit", kit, "qcow2"), *usb("nguon", f"{ROOT}/tmpb/nguon.raw", "raw", ",snapshot=on"), *(usb("luu", f"{ROOT}/vm/{name}-luu.raw", "raw", ",throttling.bps-write=2000000") if kind == "rut" else [])])
 subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", f"{ROOT}/pe/boot-trong.img", "-F", "raw", vm.d + "/boot.qcow2"], check=True)
+def qmp(cmd, **arg):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(8); s.connect(vm.d + "/qmp.sock"); f = s.makefile("rw"); f.readline()
+    for c in ({"execute": "qmp_capabilities"}, {"execute": cmd, "arguments": arg}):
+        f.write(json.dumps(c) + "\n"); f.flush()
+        while "return" not in (r := json.loads(f.readline())) and "error" not in r: pass
+    s.close(); return r.get("return", r)
+def pull():
+    """Rút ổ lưu sau khi đã ghi ~12 MB, 15 giây sau cắm lại."""
+    wrote = lambda: next((b["stats"]["wr_bytes"] for b in qmp("query-blockstats") if b.get("device") == "luu"), 0)
+    first, end = wrote(), time.time() + 300
+    while time.time() < end and wrote() - first < 12 << 20: time.sleep(.3)
+    n = wrote() - first; vm.say("rut o luu sau", n >> 20, "MB", qmp("device_del", id="udluu")); time.sleep(15)
+    vm.say("cam lai", qmp("blockdev-add", **{"driver": "raw", "node-name": "luu2", "file": {"driver": "file", "filename": f"{ROOT}/vm/{name}-luu.raw"}}), qmp("device_add", driver="usb-storage", drive="luu2", id="udluu2", serial="LUU"))
+    return n >= 12 << 20
 def on_kit(off, size, mode, *cmd):
     keep, vm.disk = vm.disk, kit
     try: return vm.on_part(off, size, mode, *cmd)
@@ -135,12 +163,15 @@ SUM = 'm=$(mktemp -d); ntfs-3g -o ro "$0" "$m" && (cd "$m/$1" && find . -type f 
 def sums(text): return {l[66:].removeprefix("./").replace("/", "\\"): l[:64] for l in text.splitlines() if len(l) > 66}
 def put_stage(name, body):
     p = f"{vm.d}/{name}"; open(p, "w", newline="", encoding="utf-8").write(body.replace("\n", "\r\n")); vm.on_part(STAGE_OFF, STAGE_SIZE, "rw", "ntfscp", "-f", "@", p, "CaiWin.tmp/" + name)
+if kind == "rut":
+    luu = f"{ROOT}/vm/{name}-luu.raw"; open(vm.d + "/luu.txt", "w").write("luu")
+    subprocess.run(f'rm -f {luu}; truncate -s 3G {luu} && sgdisk -n 1:2048:0 -t 1:0700 {luu} >/dev/null && truncate -s 3000M {luu}.p && mkfs.ntfs -Q -F -L LUU {luu}.p >/dev/null && ntfscp -f {luu}.p {vm.d}/luu.txt luu.txt && dd if={luu}.p of={luu} bs=1M seek=1 conv=notrunc,sparse status=none && rm {luu}.p', shell=True, check=True)
 try:
     on_kit(KIT_OFF, KIT_SIZE, "rw", "mkfs.ntfs", "-Q", "-F", "-L", "KIT", "@"); on_kit(FAT_OFF, FAT_SIZE, "rw", "mkfs.vfat", "-F", "32", "@")
     open(vm.d + "/fat.txt", "w").write("fat"); on_kit(FAT_OFF, FAT_SIZE, "rw", "bash", "-c", 'm=$(mktemp -d); mount -o loop "$0" $m && cp "$1" $m/; umount $m; rmdir $m', "@", vm.d + "/fat.txt")
     old = vm.parts(); win = max((p for p in old if p[0] < STAGE_OFF), key=lambda p: p[1])
     pick = "t-desktop,t-documents,t-downloads,t-pictures,t-khac,zalo,chrome,tk-Chị Lan,o-KeToan,o-file-le,o-Public"
-    body = KIT.replace("@PICK@", f'"{pick}"').replace("@CAI@", CAI.replace("@OFF@", str(win[0])).replace("@SIZE@", str(win[1])) if kind != "chep" else "")
+    body = KIT.replace("@CAI@", {"chep": "", "hong-reg": "", "rut": RUT}.get(kind, CAI)).replace("@OFF@", str(win[0])).replace("@SIZE@", str(win[1])).replace("@PICK@", f'"{pick}"')
     body = body.replace("@BL@", BL if kind == "cai-bl" else "")
     open(vm.d + "/kit.cmd", "w", newline="\r\n", encoding="utf-8").write(body); put(vm.d + "/kit.cmd", "kit.cmd"); put(f"{ROOT}/unattend-khac.xml", "unattend.xml")
     for f in ("caiwin.exe", "caiwin-cli.exe", "pe-agent.exe", "libwim-15.dll"): put(f"{dist}/{f}", f)
@@ -148,11 +179,18 @@ try:
     vm.start(pe=False); checks["tao du lieu"] = vm.wait(600, until="tao-xong"); vm.wait(120); vm.power_cut()
     print(vm.read("CaiWin.tmp/sl.txt"), vm.read("CaiWin.tmp/onedrive.txt"))
     want = {l.split("\t")[1]: l.split("\t")[0] for l in vm.read("CaiWin.tmp/goc.txt").replace("\r", "").splitlines()}; checks["du file mau"] = len(want) == 18
+    if kind == "hong":
+        esp = min(old); print(vm.on_part(esp[0], esp[1], "rw", "mkfs.vfat", "-F", "32", "@"))
+        print(vm.on_part(win[0], win[1], "rw", "bash", "-c", 'm=$(mktemp -d); ntfs-3g "$0" $m && for f in ntoskrnl.exe winload.efi config/SOFTWARE; do head -c 65536 /dev/zero > $m/Windows/System32/$f; done; ls -l $m/Windows/System32/ntoskrnl.exe; umount $m; rmdir $m', "@"))
+        vm.start(pe=False); time.sleep(40); vm.shot("windows-cu-hong"); vm.power_cut(); checks["Windows cu khong len"] = "tao-xong" in vm.log() and vm.log().count("tao-xong") == 1
+    if kind == "hong-reg":
+        print(vm.on_part(win[0], win[1], "rw", "bash", "-c", 'm=$(mktemp -d); ntfs-3g "$0" $m && for f in Windows/System32/config/SYSTEM Users/KyThuat/NTUSER.DAT; do head -c 65536 /dev/zero | dd of=$m/$f conv=notrunc status=none; done; ls -l $m/Users/KyThuat/NTUSER.DAT; umount $m; rmdir $m', "@"))
     for _ in range(4):
         vm._launch(pe=True); end = time.time() + 90
         while time.time() < end and "start" not in cat("nhat-ky.txt"): time.sleep(4)
         if "start" in cat("nhat-ky.txt"): break
         vm.shot("khong-vao-pe"); vm.power_cut()
+    if kind == "rut": checks["rut giua chung"] = pull()
     checks["WinPE chay xong"] = vm.wait(2400, shots="pe"); vm.power_cut()
     log = cat("thu.txt"); print(cat("nhat-ky.txt"), cat("o.txt"), "--- xem", cat("xem.txt"), "--- thu", log, sep="\n")
     part = {k: v for k, v in re.findall(r"== (\S+)\n(.*?)(?=\n== |\Z)", log, re.S)}
@@ -162,7 +200,14 @@ try:
     if kind == "cai-bl":
         checks["C: da khoa"] = "bl On" in vm.read("CaiWin.tmp/sl.txt"); checks["con khoa thi bao"] = "ma=1" in part.get("con-khoa", "") and "BitLocker" in part.get("con-khoa", "")
         checks["ma sai khong mo"] = "ma=1" in part.get("mo-sai", ""); checks["ma dung mo duoc"] = "ma=0" in part.get("mo-dung", "")
-    checks["sao luu"] = "ma=0" in part.get("tat-ca", "") and "thiếu 0, trên đám mây 2" in part.get("tat-ca", "")
+    if kind == "rut":
+        checks["rut o thi bao loi"] = "ma=1" in part.get("rut", "") and "SAO LUU XONG" not in part.get("rut", "")
+        checks["ban do dang khong dung de cai duoc"] = "ma=1" in part.get("cai", "") and "XONG" not in part.get("cai", "") and re.search(r"cam-lai=\w:", cat("nhat-ky.txt")) is not None
+    checks["sao luu"] = "SAO LUU XONG" in part.get("tat-ca", "") and ("thiếu 0," in part.get("tat-ca", "")) == (kind != "hong-reg") and "trên đám mây 2" in part.get("tat-ca", "")
+    if kind == "hong-reg":  # không biết Desktop, Documents đã chuyển đi: lấy theo chỗ mặc định và phải báo
+        checks["bao registry hong"] = "NTUSER.DAT) bị hỏng" in part.get("tat-ca", "")
+        move = lambda k: k.replace("t-desktop\\", "t-khac\\OneDrive\\Desktop\\").replace("t-khac\\Documents\\", "t-documents\\")
+        want = {move(k): h for k, h in want.items() if not k.startswith("t-documents")}
     folder = re.search(r"SAO LUU XONG: .*?(CaiWin-SaoLuu\\\S+)", part.get("tat-ca", "")); folder = folder[1].replace("\\", "/") if folder else "khong-co"
     got = sums(on_kit(KIT_OFF, KIT_SIZE, "ro", "bash", "-c", SUM, "@", folder))
     bad = [k for k, h in want.items() if got.get(k) != h]; extra = [k for k in got if k not in want and k not in ("manifest.json", "danh-sach.txt", "chrome-ho-so.json")]
