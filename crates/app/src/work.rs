@@ -191,7 +191,7 @@ pub fn run(tasks: Receiver<Task>, ui: Weak<MainWindow>, stop: Arc<AtomicBool>) {
 }
 
 /// Bản mới tìm thấy lúc mở chương trình.
-static FOUND: std::sync::Mutex<Option<update::Release>> = std::sync::Mutex::new(None);
+static FOUND: std::sync::Mutex<Option<caiwin_core::update::Release>> = std::sync::Mutex::new(None);
 
 /// Hỏi bản mới ở luồng riêng. Không có mạng thì im lặng. Chỉ tự mở hộp hỏi khi người dùng chưa vào việc gì.
 pub fn look_for_update(ui: Weak<MainWindow>) {
